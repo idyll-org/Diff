@@ -1,0 +1,21 @@
+-- Diff: differences between sequences and texts -- Myers, patience and LCS --
+-- with unified diffs and inline changes. A port of Rust's `similar` crate,
+-- version 2.7.0, with its `text`, `inline` and `unicode` features.
+--
+--   use Diff (fromLines, unifiedDiff, unifiedDiffText)
+--
+--   unifiedDiffText (unifiedDiff (fromLines "a\nb\nc\n" "a\nB\nc\n"))
+--     -- "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
+
+@pub
+use Diff.Types (Algorithm, ChangeTag, tagSymbol, DiffTag, DiffOp, asTagTuple, opTag, oldRange, newRange, Change, changesOf, slicesOf)
+@pub
+use Diff.Algorithms (captureDiff, captureDiffSlices, getDiffRatio, groupDiffOps)
+@pub
+use Diff.Text.*
+@pub
+use Diff.Unified.*
+@pub
+use Diff.Inline.*
+@pub
+use Diff.Parts.*

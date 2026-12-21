@@ -1,0 +1,84 @@
+-- Diffs as runs of text with tags: the crate's `src/utils.rs`.
+--
+-- Copyright Armin Ronacher, Pierre-Étienne Meunier and Brandon Williams, and
+-- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
+-- COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Hash (Hash)
+use Diff.Types.*
+use Diff.Algorithms (captureDiffSlices)
+use Diff.Text.*
+
+-- The runs of `source` the tokens `from` to `to` cover.
+remap : String -> Array Int -> Int -> Int -> String
+remap source starts from to =
+  if from >= to then "" else stringSlice source (arrayGetOr 0 starts from) (arrayGetOr 0 starts to)
+
+startsOf : Array String -> Array Int
+startsOf tokens =
+  V.toArray (V.foldl (\acc t ->
+    V.pushBack acc (V.getOr 0 acc (V.len acc - 1) + stringByteLength t)) (V.singleton 0) (V.fromArray tokens))
+
+partStep
+   : Array Int
+  -> Array Int
+  -> String
+  -> String
+  -> Vector (ChangeTag, String)
+  -> DiffOp
+  -> Vector (ChangeTag, String)
+partStep os ns old new out op =
+  case op of
+    DiffOp.Equal o _ l -> V.pushBack out (ChangeTag.Equal, remap old os o (o + l))
+    DiffOp.Delete o l _ -> V.pushBack out (ChangeTag.Delete, remap old os o (o + l))
+    DiffOp.Insert _ n l -> V.pushBack out (ChangeTag.Insert, remap new ns n (n + l))
+    DiffOp.Replace o ol n nl ->
+      V.pushBack (V.pushBack out (ChangeTag.Delete, remap old os o (o + ol))) (ChangeTag.Insert, remap new ns n (n + nl))
+
+-- `old` and `new` as the runs a text diff finds, tagged: the crate's
+-- `TextDiffRemapper` at work.
+parts : TextDiff -> String -> String -> Vector (ChangeTag, String)
+parts d old new =
+  V.foldl (partStep (startsOf (TextDiff.old d)) (startsOf (TextDiff.new d)) old new) V.empty (TextDiff.ops d)
+
+-- `old` and `new` diffed by `alg`, as tagged runs of elements.
+@pub
+diffSliceParts
+   : {a : Type}
+  -> {auto h : Hash a}
+  -> Algorithm
+  -> Array a
+  -> Array a
+  -> Vector (ChangeTag, Array a)
+diffSliceParts alg old new = flatMap (\op -> slicesOf op old new) (captureDiffSlices alg old new)
+
+-- Tagged runs of characters.
+@pub
+diffCharParts : Algorithm -> String -> String -> Vector (ChangeTag, String)
+diffCharParts alg old new = parts (diffChars (withAlgorithm alg textDiffConfig) old new) old new
+
+-- Tagged runs of words and whitespace.
+@pub
+diffWordParts : Algorithm -> String -> String -> Vector (ChangeTag, String)
+diffWordParts alg old new = parts (diffWords (withAlgorithm alg textDiffConfig) old new) old new
+
+-- Tagged runs of UAX #29 word bounds.
+@pub
+diffUnicodeWordParts : Algorithm -> String -> String -> Vector (ChangeTag, String)
+diffUnicodeWordParts alg old new =
+  parts (diffUnicodeWords (withAlgorithm alg textDiffConfig) old new) old new
+
+-- Tagged runs of graphemes.
+@pub
+diffGraphemeParts : Algorithm -> String -> String -> Vector (ChangeTag, String)
+diffGraphemeParts alg old new =
+  parts (diffGraphemes (withAlgorithm alg textDiffConfig) old new) old new
+
+-- Tagged lines.
+@pub
+diffLineParts : Algorithm -> String -> String -> Vector (ChangeTag, String)
+diffLineParts alg old new =
+  V.map (\(c : Change String) ->
+    (Change.tag c, Change.value c)) (iterAllChanges (diffLines (withAlgorithm alg textDiffConfig) old new))

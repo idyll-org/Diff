@@ -1,0 +1,6 @@
+[package]
+name = "Diff"
+version = "0.2.3"
+
+[dependencies]
+UnicodeSegmentation = { git = "https://github.com/idyll-org/UnicodeSegmentation", branch = "main" }

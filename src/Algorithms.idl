@@ -1,0 +1,760 @@
+-- The diff algorithms, and what the crate puts around them: `src/algorithms/`
+-- and `src/common.rs`.
+--
+-- The crate's algorithms report to a hook as they go, and hooks are stacked:
+-- `capture_diff` is Myers, patience or LCS into `Compact`, into `Replace`,
+-- into `Capture`. Here an algorithm returns the operations it would have
+-- reported, in order, and each hook is a function over that list -- which is
+-- the same, since every hook in the stack only acts on what reaches it, in
+-- order, and at the end.
+--
+-- Elements are compared through `same oldIndex newIndex`, so that one
+-- implementation serves any kind of sequence.
+--
+-- Copyright Armin Ronacher, Pierre-Étienne Meunier and Brandon Williams, and
+-- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
+-- COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.HashMap as H
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.Array as A
+use Std.Tuple (fst, snd)
+use Std.Bool (not)
+use Std.Num.Int (abs)
+use Std.Hash (Hash)
+use Diff.Types.*
+
+-- --- common runs ----------------------------------------------------------------------
+
+@terminating
+prefixFrom : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
+prefixFrom same oa na n k =
+  if k < n and same (oa + k) (na + k) then prefixFrom same oa na n (k + 1) else k
+
+@terminating
+suffixFrom : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
+suffixFrom same ob nb n k =
+  if k < n and same (ob - 1 - k) (nb - 1 - k) then suffixFrom same ob nb n (k + 1) else k
+
+-- How many elements match from the starts of `oa..ob` and `na..nb`.
+@pub(pkg)
+commonPrefixLen : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
+commonPrefixLen same oa ob na nb =
+  if oa >= ob or na >= nb
+    then 0
+    else prefixFrom same oa na (if ob - oa < nb - na then ob - oa else nb - na) 0
+
+-- How many elements match from the ends of `oa..ob` and `na..nb`.
+@pub(pkg)
+commonSuffixLen : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
+commonSuffixLen same oa ob na nb =
+  if oa >= ob or na >= nb
+    then 0
+    else suffixFrom same ob nb (if ob - oa < nb - na then ob - oa else nb - na) 0
+
+-- The elements of `v` that pass `keep`. (`Std.Collections.Vector.filter` makes
+-- Silo use gigabytes of memory to compile, so a fold does it here.)
+@pub(pkg)
+keepIf : {a : Type} -> (a -> Bool) -> Vector a -> Vector a
+keepIf keep v = V.foldl (\acc x -> if keep x then V.pushBack acc x else acc) V.empty v
+
+-- --- Myers ----------------------------------------------------------------------------
+
+maxD : Int -> Int -> Int
+maxD len1 len2 = (len1 + len2 + 1) / 2 + 1
+
+-- What every step of one Myers diff shares: the comparison, and the offset
+-- of diagonal 0 in the two arrays of furthest reaches.
+record Ctx = {
+  same : Int -> Int -> Bool,
+  top : Int
+  }
+
+-- The arrays of furthest reaches, forwards and backwards, which the crate
+-- keeps from one middle snake to the next, and the operations so far.
+data MState = MState (Vector Int) (Vector Int) (Vector DiffOp)
+
+getV : Ctx -> Vector Int -> Int -> Int
+getV c v k = V.getOr 0 v (k + Ctx.top c)
+
+setV : Ctx -> Vector Int -> Int -> Int -> Vector Int
+setV c v k x = V.set v (k + Ctx.top c) x
+
+emit : MState -> DiffOp -> MState
+emit st op = case st of MState vf vb out -> MState vf vb (V.pushBack out op)
+
+@terminating
+forward
+   : Ctx
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector Int
+  -> Vector Int
+  -> (Maybe (Int, Int), Vector Int)
+forward c a1 a2 b1 b2 d k vf vb =
+  if k < 0 - d
+    then (Nothing, vf)
+    else let
+      n = a2 - a1
+      m = b2 - b1
+      delta = n - m
+      odd = delta % 2 != 0
+      x0 =
+        if k == 0 - d or (k != d and getV c vf (k - 1) < getV c vf (k + 1))
+          then getV c vf (k + 1)
+          else getV c vf (k - 1) + 1
+      y0 = x0 - k
+      x =
+        if x0 < n and y0 >= 0 and y0 < m
+          then x0 + commonPrefixLen (Ctx.same c) (a1 + x0) a2 (b1 + y0) b2
+          else x0
+      vf2 = setV c vf k x
+      back = k - delta
+    in if odd and abs back <= d - 1 and x + getV c vb (0 - back) >= n
+      then (Just (x0 + a1, y0 + b1), vf2)
+      else forward c a1 a2 b1 b2 d (k - 2) vf2 vb
+
+@terminating
+backward
+   : Ctx
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector Int
+  -> Vector Int
+  -> (Maybe (Int, Int), Vector Int)
+backward c a1 a2 b1 b2 d k vf vb =
+  if k < 0 - d
+    then (Nothing, vb)
+    else let
+      n = a2 - a1
+      m = b2 - b1
+      delta = n - m
+      odd = delta % 2 != 0
+      x0 =
+        if k == 0 - d or (k != d and getV c vb (k - 1) < getV c vb (k + 1))
+          then getV c vb (k + 1)
+          else getV c vb (k - 1) + 1
+      y0 = x0 - k
+      advance =
+        if x0 < n and y0 >= 0 and y0 < m
+          then commonSuffixLen (Ctx.same c) a1 (a1 + n - x0) b1 (b1 + m - y0)
+          else 0
+      x = x0 + advance
+      y = y0 + advance
+      vb2 = setV c vb k x
+      back = k - delta
+    in if not odd and abs back <= d and x + getV c vf (0 - back) >= n
+      then (Just (n - x + a1, m - y + b1), vb2)
+      else backward c a1 a2 b1 b2 d (k - 2) vf vb2
+
+@terminating
+rounds
+   : Ctx
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector Int
+  -> Vector Int
+  -> (Maybe (Int, Int), Vector Int, Vector Int)
+rounds c a1 a2 b1 b2 dMax d vf vb =
+  if d >= dMax
+    then (Nothing, vf, vb)
+    else case forward c a1 a2 b1 b2 d d vf vb of
+      (Just found, vf2) -> (Just found, vf2, vb)
+      (Nothing, vf2) ->
+        case backward c a1 a2 b1 b2 d d vf2 vb of
+          (Just found, vb2) -> (Just found, vf2, vb2)
+          (Nothing, vb2) -> rounds c a1 a2 b1 b2 dMax (d + 1) vf2 vb2
+
+-- The crate's `find_middle_snake`: where to split `a1..a2` against `b1..b2`.
+snake : Ctx -> Int -> Int -> Int -> Int -> MState -> (Maybe (Int, Int), MState)
+snake c a1 a2 b1 b2 st =
+  case st of
+    MState vf vb out ->
+      case rounds c a1 a2 b1 b2 (maxD (a2 - a1) (b2 - b1)) 0 (setV c vf 1 0) (setV c vb 1 0) of
+        (found, vf2, vb2) -> (found, MState vf2 vb2 out)
+
+@terminating
+conquer : Ctx -> Int -> Int -> Int -> Int -> MState -> MState
+conquer c a1 a2 b1 b2 st0 =
+  let
+    prefix = commonPrefixLen (Ctx.same c) a1 a2 b1 b2
+    st1 = if prefix > 0 then emit st0 (DiffOp.Equal a1 b1 prefix) else st0
+    c1 = a1 + prefix
+    d1 = b1 + prefix
+    suffix = commonSuffixLen (Ctx.same c) c1 a2 d1 b2
+    c2 = a2 - suffix
+    d2 = b2 - suffix
+    st2 = middle c c1 c2 d1 d2 st1
+  in if suffix > 0 then emit st2 (DiffOp.Equal c2 d2 suffix) else st2
+
+@terminating
+middle : Ctx -> Int -> Int -> Int -> Int -> MState -> MState
+middle c c1 c2 d1 d2 st =
+  if c1 >= c2 and d1 >= d2
+    then st
+    else if d1 >= d2
+      then emit st (DiffOp.Delete c1 (c2 - c1) d1)
+      else if c1 >= c2
+        then emit st (DiffOp.Insert c1 d1 (d2 - d1))
+        else case snake c c1 c2 d1 d2 st of
+          (Just (x, y), st2) -> conquer c x c2 y d2 (conquer c c1 x d1 y st2)
+          (Nothing, st2) ->
+            emit (emit st2 (DiffOp.Delete c1 (c2 - c1) d1)) (DiffOp.Insert c1 d1 (d2 - d1))
+
+-- The crate's `myers::diff`: the operations for `oa..ob` against `na..nb`.
+@pub(pkg)
+myers : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Vector DiffOp
+myers same oa ob na nb =
+  let
+    top = maxD (ob - oa) (nb - na)
+    c = Ctx { same = same, top = top }
+    st = MState (V.replicate (2 * top) 0) (V.replicate (2 * top) 0) V.empty
+  in case conquer c oa ob na nb st of MState _ _ out -> out
+
+-- --- LCS ------------------------------------------------------------------------------
+
+-- The LCS table, `newLen + 1` rows of `oldLen + 1`.
+record Table = {
+  cells : Vector Int,
+  rows : Int,
+  width : Int
+  }
+
+at : Table -> Int -> Int -> Int
+at t i j =
+  if i > Table.rows t or j >= Table.width t
+    then 0
+    else V.getOr 0 (Table.cells t) (i * Table.width t + j)
+
+fillCell : (Int -> Int -> Bool) -> Int -> Int -> Table -> Table
+fillCell same i j t =
+  let
+    v =
+      if same j i
+        then at t (i + 1) (j + 1) + 1
+        else let
+          a = at t (i + 1) j
+          b = at t i (j + 1)
+        in if a > b then a else b
+  in Table { cells = V.set (Table.cells t) (i * Table.width t + j) v, rows = Table.rows t, width = Table.width t }
+
+@terminating
+fillRow : (Int -> Int -> Bool) -> Int -> Int -> Table -> Table
+fillRow same i j t = if j < 0 then t else fillRow same i (j - 1) (fillCell same i j t)
+
+@terminating
+fillRows : (Int -> Int -> Bool) -> Int -> Int -> Table -> Table
+fillRows same oldLen i t =
+  if i < 0 then t else fillRows same oldLen (i - 1) (fillRow same i (oldLen - 1) t)
+
+@terminating
+walk
+   : (Int
+  -> Int
+  -> Bool)
+  -> Table
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector DiffOp
+  -> (Int, Int, Vector DiffOp)
+walk same t base1 base2 oldLen newLen oi ni out =
+  if ni < newLen and oi < oldLen
+    then let
+      oo = base1 + oi
+      no = base2 + ni
+    in if same oo no
+      then walk same t base1 base2 oldLen newLen (oi + 1) (ni + 1) (V.pushBack out (DiffOp.Equal oo no 1))
+      else if at t ni (oi + 1) >= at t (ni + 1) oi
+        then walk same t base1 base2 oldLen newLen (oi + 1) ni (V.pushBack out (DiffOp.Delete oo 1 no))
+        else walk same t base1 base2 oldLen newLen oi (ni + 1) (V.pushBack out (DiffOp.Insert oo no 1))
+    else (oi, ni, out)
+
+-- The crate's `lcs::diff`, quirks and all: its table is built over the
+-- sequences from index 0, and read as if it were built from the common
+-- prefix on, which only agree when both start at 0 with no common prefix.
+@pub(pkg)
+lcs : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Vector DiffOp
+lcs same oa ob na nb =
+  if nb <= na
+    then V.singleton (DiffOp.Delete oa (ob - oa) na)
+    else if ob <= oa
+      then V.singleton (DiffOp.Insert oa na (nb - na))
+      else let
+        prefix = commonPrefixLen same oa ob na nb
+        suffix = commonSuffixLen same (oa + prefix) ob (na + prefix) nb
+      in if prefix == ob - oa and ob - oa == nb - na
+        then V.singleton (DiffOp.Equal 0 0 (ob - oa))
+        else lcsTable same oa na prefix suffix (nb - na - prefix - suffix) (ob - oa - prefix - suffix)
+
+lcsTable : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int -> Int -> Vector DiffOp
+lcsTable same oa na prefix suffix newLen oldLen =
+  let
+    width = oldLen + 1
+    empty = Table { cells = V.replicate ((newLen + 1) * width) 0, rows = newLen, width = width }
+    t = fillRows same oldLen (newLen - 1) empty
+    start = if prefix > 0 then V.singleton (DiffOp.Equal oa na prefix) else V.empty
+  in case walk same t (oa + prefix) (na + prefix) oldLen newLen 0 0 start of
+    (oi, ni, out) ->
+      let
+        deleted =
+          if oi < oldLen
+            then V.pushBack out (DiffOp.Delete (oa + prefix + oi) (oldLen - oi) (na + prefix + ni))
+            else out
+        oi2 = if oi < oldLen then oldLen else oi
+        inserted =
+          if ni < newLen
+            then V.pushBack deleted (DiffOp.Insert (oa + prefix + oi2) (na + prefix + ni) (newLen - ni))
+            else deleted
+      in if suffix > 0
+        then V.pushBack inserted (DiffOp.Equal (oa + oldLen + prefix) (na + newLen + prefix) suffix)
+        else inserted
+
+-- --- patience ---------------------------------------------------------------------------
+
+-- The indices from `from` to `to` whose key occurs there exactly once, in
+-- order: the crate's `unique`.
+@pub(pkg)
+uniqueIndices : {k : Type} -> {auto h : Hash k} -> (Int -> k) -> Int -> Int -> Vector Int
+uniqueIndices key from to =
+  let
+    counts =
+      V.foldl
+        (\m i ->
+          H.insertWith (\(new : (Int, Int)) (old : (Int, Int)) ->
+            (fst old + 1, snd old)) (key i) (1, i) m)
+        H.empty
+        (V.range from to)
+  in keepIf
+       (\i ->
+         case H.lookup (key i) counts of
+           Just (count, first) -> count == 1 and first == i
+           Nothing -> False)
+       (V.range from to)
+
+@terminating
+skip : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> (Int, Int)
+skip same ou nu a b =
+  if a < ou and b < nu and same a b then skip same ou nu (a + 1) (b + 1) else (a, b)
+
+pairsOf : DiffOp -> Vector (Int, Int)
+pairsOf op =
+  case op of
+    DiffOp.Equal o n l -> V.map (\k -> (o + k, n + k)) (V.range 0 l)
+    _ -> V.empty
+
+-- The crate's `patience::diff`: Myers over the elements unique on each side,
+-- then Myers between each matched pair of them.
+@pub(pkg)
+patience
+   : {k : Type}
+  -> {auto h : Hash k}
+  -> (Int
+  -> Int
+  -> Bool)
+  -> (Int
+  -> k)
+  -> (Int
+  -> k)
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector DiffOp
+patience same oldKey newKey oa ob na nb =
+  let
+    oldUnique = V.toArray (uniqueIndices oldKey oa ob)
+    newUnique = V.toArray (uniqueIndices newKey na nb)
+    uniqueSame = \i j -> oldKey (arrayGetOr 0 oldUnique i) == newKey (arrayGetOr 0 newUnique j)
+    matched = flatMap pairsOf (myers uniqueSame 0 (arrayLen oldUnique) 0 (arrayLen newUnique))
+    step =
+      \(acc : (Int, Int, Vector DiffOp)) (pair : (Int, Int)) ->
+        case acc of
+          (oc, nc, out) ->
+            case pair of
+              (i, j) ->
+                let
+                  ou = arrayGetOr 0 oldUnique i
+                  nu = arrayGetOr 0 newUnique j
+                in case skip same ou nu oc nc of
+                  (a, b) ->
+                    let
+                      out2 = if a > oc then V.pushBack out (DiffOp.Equal oc nc (a - oc)) else out
+                    in (ou, nu, V.append out2 (myers same a ou b nu))
+  in case V.foldl step (oa, na, V.empty) matched of
+    (oc, nc, out) -> V.append out (myers same oc ob nc nb)
+
+-- --- the hooks --------------------------------------------------------------------------
+
+-- The `Replace` hook's state: a pending delete, insert and equal, and the
+-- operations so far.
+data RState = RState (Maybe (Int, Int, Int)) (Maybe (Int, Int, Int)) (Maybe (Int, Int, Int)) (Vector DiffOp)
+
+flushEq : RState -> RState
+flushEq st =
+  case st of
+    RState del ins eq out ->
+      case eq of
+        Just (o, n, l) -> RState del ins Nothing (V.pushBack out (DiffOp.Equal o n l))
+        Nothing -> RState del ins eq out
+
+flushDelIns : RState -> RState
+flushDelIns st =
+  case st of
+    RState del ins eq out ->
+      case del of
+        Just (o, l, n) ->
+          case ins of
+            Just (_, n2, l2) ->
+              RState Nothing Nothing eq (V.pushBack out (DiffOp.Replace o l n2 l2))
+            Nothing -> RState Nothing ins eq (V.pushBack out (DiffOp.Delete o l n))
+        Nothing ->
+          case ins of
+            Just (o, n, l) -> RState del Nothing eq (V.pushBack out (DiffOp.Insert o n l))
+            Nothing -> RState del ins eq out
+
+replaceStep : RState -> DiffOp -> RState
+replaceStep st op =
+  case op of
+    DiffOp.Equal o n l ->
+      case flushDelIns st of
+        RState del ins eq out ->
+          let
+            merged =
+              case eq of
+                Just (eo, en, el) -> Just (eo, en, el + l)
+                Nothing -> Just (o, n, l)
+          in RState del ins merged out
+    DiffOp.Delete o l n ->
+      case flushEq st of
+        RState del ins eq out ->
+          let
+            merged =
+              case del of
+                Just (d0, dl, dn) -> Just (d0, dl + l, dn)
+                Nothing -> Just (o, l, n)
+          in RState merged ins eq out
+    DiffOp.Insert o n l ->
+      case flushEq st of
+        RState del ins eq out ->
+          let
+            merged =
+              case ins of
+                Just (i0, i1, il) -> Just (i0, i1, l + il)
+                Nothing -> Just (o, n, l)
+          in RState del merged eq out
+    DiffOp.Replace o ol n nl ->
+      case flushEq st of
+        RState del ins eq out -> RState del ins eq (V.pushBack out (DiffOp.Replace o ol n nl))
+
+-- The crate's `Replace` hook, over the operations reaching it: runs of
+-- equals merged, and a delete next to an insert made one replace.
+@pub(pkg)
+replaceOps : Vector DiffOp -> Vector DiffOp
+replaceOps ops =
+  case flushDelIns (flushEq (V.foldl replaceStep (RState Nothing Nothing Nothing V.empty) ops)) of
+    RState _ _ _ out -> out
+
+insertAt : Vector DiffOp -> Int -> DiffOp -> Vector DiffOp
+insertAt v i x = V.append (V.pushBack (V.take v i) x) (V.drop v i)
+
+removeAt : Vector DiffOp -> Int -> Vector DiffOp
+removeAt v i = V.append (V.take v i) (V.drop v (i + 1))
+
+opAt : Vector DiffOp -> Int -> DiffOp
+opAt v i = V.getOr (DiffOp.Equal 0 0 0) v i
+
+swapAt : Vector DiffOp -> Int -> Int -> Vector DiffOp
+swapAt v i j = V.set (V.set v i (opAt v j)) j (opAt v i)
+
+modifyAt : Vector DiffOp -> Int -> (DiffOp -> DiffOp) -> Vector DiffOp
+modifyAt v i f = V.set v i (f (opAt v i))
+
+rangeLen : (Int, Int) -> Int
+rangeLen r = case r of (a, b) -> if b > a then b - a else 0
+
+-- The common suffix of `op`'s old range and `other`'s new range.
+suffixAcross : (Int -> Int -> Bool) -> DiffOp -> DiffOp -> Int
+suffixAcross same op other =
+  case oldRange op of
+    (oa, ob) -> case newRange other of (na, nb) -> commonSuffixLen same oa ob na nb
+
+-- The common prefix of `op`'s old range and `other`'s new range.
+prefixAcross : (Int -> Int -> Bool) -> DiffOp -> DiffOp -> Int
+prefixAcross same op other =
+  case oldRange op of
+    (oa, ob) -> case newRange other of (na, nb) -> commonPrefixLen same oa ob na nb
+
+@terminating
+shiftedUp : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> Int -> Int -> (Vector DiffOp, Int)
+shiftedUp same ops pointer suffixLen equalLen =
+  let
+    this = opAt ops pointer
+    prev = opAt ops (pointer - 1)
+    nextIsEqual = pointer + 1 < V.len ops and opTag (opAt ops (pointer + 1)) == DiffTag.Equal
+    withEqual =
+      if nextIsEqual
+        then modifyAt ops (pointer + 1) (\op -> growLeft op suffixLen)
+        else insertAt ops (pointer + 1) (DiffOp.Equal (snd (oldRange prev) - suffixLen) (snd (newRange this) - suffixLen) equalLen)
+    slid = modifyAt withEqual pointer (\op -> shiftLeft op suffixLen)
+    moved = modifyAt slid (pointer - 1) (\op -> shrinkLeft op suffixLen)
+  in if isEmptyOp (opAt moved (pointer - 1))
+    then shiftUp same (removeAt moved (pointer - 1)) (pointer - 1)
+    else shiftUp same moved pointer
+
+-- The crate's `shift_diff_ops_up`.
+@terminating
+shiftUp : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> (Vector DiffOp, Int)
+shiftUp same ops pointer =
+  if pointer < 1 or pointer >= V.len ops
+    then (ops, pointer)
+    else let
+      this = opAt ops pointer
+      prev = opAt ops (pointer - 1)
+    in case (opTag this, opTag prev) of
+      (DiffTag.Insert, DiffTag.Equal) ->
+        let
+          suffixLen = suffixAcross same prev this
+        in if suffixLen > 0
+          then shiftedUp same ops pointer suffixLen suffixLen
+          else if isEmptyOp prev
+            then shiftUp same (removeAt ops (pointer - 1)) (pointer - 1)
+            else (ops, pointer)
+      (DiffTag.Delete, DiffTag.Equal) ->
+        let
+          suffixLen = suffixAcross same prev this
+        in if suffixLen != 0
+          then shiftedUp same ops pointer suffixLen (rangeLen (oldRange prev) - suffixLen)
+          else if isEmptyOp prev
+            then shiftUp same (removeAt ops (pointer - 1)) (pointer - 1)
+            else (ops, pointer)
+      (DiffTag.Insert, DiffTag.Delete) ->
+        shiftUp same (swapAt ops (pointer - 1) pointer) (pointer - 1)
+      (DiffTag.Delete, DiffTag.Insert) ->
+        shiftUp same (swapAt ops (pointer - 1) pointer) (pointer - 1)
+      (DiffTag.Insert, DiffTag.Insert) ->
+        shiftUp same (removeAt (modifyAt ops (pointer - 1) (\op ->
+          growRight op (rangeLen (newRange this)))) pointer) (pointer - 1)
+      (DiffTag.Delete, DiffTag.Delete) ->
+        shiftUp same (removeAt (modifyAt ops (pointer - 1) (\op ->
+          growRight op (rangeLen (oldRange this)))) pointer) (pointer - 1)
+      _ -> (ops, pointer)
+
+@terminating
+shiftedDown : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> Int -> (Vector DiffOp, Int)
+shiftedDown same ops pointer prefixLen =
+  let
+    this = opAt ops pointer
+    next = opAt ops (pointer + 1)
+    prevIsEqual = pointer >= 1 and opTag (opAt ops (pointer - 1)) == DiffTag.Equal
+    withEqual =
+      if prevIsEqual
+        then (modifyAt ops (pointer - 1) (\op -> growRight op prefixLen), pointer)
+        else (insertAt ops pointer (DiffOp.Equal (fst (oldRange next)) (fst (newRange this)) prefixLen), pointer + 1)
+  in case withEqual of
+    (v, p) ->
+      let
+        slid = modifyAt v p (\op -> shiftRight op prefixLen)
+        moved = modifyAt slid (p + 1) (\op -> shrinkRight op prefixLen)
+      in if isEmptyOp (opAt moved (p + 1))
+        then shiftDown same (removeAt moved (p + 1)) p
+        else shiftDown same moved p
+
+@terminating
+equalDown : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> Int -> (Vector DiffOp, Int)
+equalDown same ops pointer prefixLen =
+  if prefixLen > 0
+    then shiftedDown same ops pointer prefixLen
+    else if isEmptyOp (opAt ops (pointer + 1))
+      then shiftDown same (removeAt ops (pointer + 1)) pointer
+      else (ops, pointer)
+
+-- The crate's `shift_diff_ops_down`.
+@terminating
+shiftDown : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> (Vector DiffOp, Int)
+shiftDown same ops pointer =
+  if pointer + 1 >= V.len ops
+    then (ops, pointer)
+    else let
+      this = opAt ops pointer
+      next = opAt ops (pointer + 1)
+    in case (opTag this, opTag next) of
+      (DiffTag.Insert, DiffTag.Equal) -> equalDown same ops pointer (prefixAcross same next this)
+      (DiffTag.Delete, DiffTag.Equal) -> equalDown same ops pointer (prefixAcross same next this)
+      (DiffTag.Insert, DiffTag.Delete) ->
+        shiftDown same (swapAt ops pointer (pointer + 1)) (pointer + 1)
+      (DiffTag.Delete, DiffTag.Insert) ->
+        shiftDown same (swapAt ops pointer (pointer + 1)) (pointer + 1)
+      (DiffTag.Insert, DiffTag.Insert) ->
+        shiftDown same (removeAt (modifyAt ops pointer (\op ->
+          growRight op (rangeLen (newRange next)))) (pointer + 1)) pointer
+      (DiffTag.Delete, DiffTag.Delete) ->
+        shiftDown same (removeAt (modifyAt ops pointer (\op ->
+          growRight op (rangeLen (oldRange next)))) (pointer + 1)) pointer
+      _ -> (ops, pointer)
+
+@terminating
+cleanupFrom : (Int -> Int -> Bool) -> DiffTag -> Vector DiffOp -> Int -> Vector DiffOp
+cleanupFrom same tag v pointer =
+  if pointer >= V.len v
+    then v
+    else if opTag (opAt v pointer) == tag
+      then case shiftUp same v pointer of
+        (v2, p2) -> case shiftDown same v2 p2 of (v3, p3) -> cleanupFrom same tag v3 (p3 + 1)
+      else cleanupFrom same tag v (pointer + 1)
+
+-- The crate's `Compact` hook: deletions, then insertions, slid as far up and
+-- down as the text allows, so that they line up with others.
+@pub(pkg)
+compactOps : (Int -> Int -> Bool) -> Vector DiffOp -> Vector DiffOp
+compactOps same ops = cleanupFrom same DiffTag.Insert (cleanupFrom same DiffTag.Delete ops 0) 0
+
+-- The operations `alg` finds between `oa..ob` and `na..nb`, compacted and
+-- merged: the crate's `capture_diff`. `oldKey` and `newKey` give each element
+-- a hashable key, which patience needs.
+@pub(pkg)
+captureWith
+   : {k : Type}
+  -> {auto h : Hash k}
+  -> Algorithm
+  -> (Int
+  -> Int
+  -> Bool)
+  -> (Int
+  -> k)
+  -> (Int
+  -> k)
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector DiffOp
+captureWith alg same oldKey newKey oa ob na nb =
+  let
+    raw =
+      case alg of
+        Algorithm.Myers -> myers same oa ob na nb
+        Algorithm.Patience -> patience same oldKey newKey oa ob na nb
+        Algorithm.Lcs -> lcs same oa ob na nb
+  in replaceOps (compactOps same raw)
+
+-- The operations `alg` finds between `old[oa..ob]` and `new[na..nb]`.
+@pub
+captureDiff
+   : {a : Type}
+  -> {auto h : Hash a}
+  -> Algorithm
+  -> Array a
+  -> Int
+  -> Int
+  -> Array a
+  -> Int
+  -> Int
+  -> Vector DiffOp
+captureDiff alg old oa ob new na nb =
+  captureWith alg (\i j -> A.get old i == A.get new j) (\i -> A.get old i) (\j ->
+    A.get new j) oa ob na nb
+
+-- The operations `alg` finds between `old` and `new`.
+@pub
+captureDiffSlices
+   : {a : Type}
+  -> {auto h : Hash a}
+  -> Algorithm
+  -> Array a
+  -> Array a
+  -> Vector DiffOp
+captureDiffSlices alg old new = captureDiff alg old 0 (arrayLen old) new 0 (arrayLen new)
+
+-- --- after the diff ---------------------------------------------------------------------
+
+countEqual : Int -> DiffOp -> Int
+countEqual acc op =
+  case op of
+    DiffOp.Equal _ _ l -> acc + l
+    _ -> acc
+
+-- How alike the two sides are, from 0 to 1: twice the elements in common,
+-- over all the elements.
+@pub
+getDiffRatio : Vector DiffOp -> Int -> Int -> Float32
+getDiffRatio ops oldLen newLen =
+  let
+    matches = V.foldl countEqual 0 ops
+    total = oldLen + newLen
+  in if total == 0
+    then toFloat32 1.0
+    else toFloat32 2.0 * toFloat32 (toFloat matches) / toFloat32 (toFloat total)
+
+saturatingSub : Int -> Int -> Int
+saturatingSub a b = if a > b then a - b else 0
+
+groupStep
+   : Int
+  -> (Vector DiffOp, Vector (Vector DiffOp))
+  -> DiffOp
+  -> (Vector DiffOp, Vector (Vector DiffOp))
+groupStep n acc op =
+  case acc of
+    (pending, groups) ->
+      case op of
+        DiffOp.Equal o ni l ->
+          if l > n * 2
+            then let
+              offset = saturatingSub l n
+            in (V.singleton (DiffOp.Equal (o + offset) (ni + offset) (l - offset)), V.pushBack groups (V.pushBack pending (DiffOp.Equal o ni n)))
+            else (V.pushBack pending op, groups)
+        _ -> (V.pushBack pending op, groups)
+
+isEqualOp : DiffOp -> Bool
+isEqualOp op =
+  case op of
+    DiffOp.Equal _ _ _ -> True
+    _ -> False
+
+trimFirst : Int -> Vector DiffOp -> Vector DiffOp
+trimFirst n ops =
+  case opAt ops 0 of
+    DiffOp.Equal o ni l ->
+      V.set ops 0 (DiffOp.Equal (o + saturatingSub l n) (ni + saturatingSub l n) (l - saturatingSub l n))
+    _ -> ops
+
+trimLast : Int -> Vector DiffOp -> Vector DiffOp
+trimLast n ops =
+  case opAt ops (V.len ops - 1) of
+    DiffOp.Equal o ni l -> V.set ops (V.len ops - 1) (DiffOp.Equal o ni (l - saturatingSub l n))
+    _ -> ops
+
+closeGroups : (Vector DiffOp, Vector (Vector DiffOp)) -> Vector (Vector DiffOp)
+closeGroups acc =
+  case acc of
+    (pending, groups) ->
+      if V.isEmpty pending or (V.len pending == 1 and isEqualOp (opAt pending 0))
+        then groups
+        else V.pushBack groups pending
+
+-- `ops` in groups, each change with up to `n` equal elements around it: the
+-- hunks of a unified diff.
+@pub
+groupDiffOps : Vector DiffOp -> Int -> Vector (Vector DiffOp)
+groupDiffOps ops n =
+  if V.isEmpty ops
+    then V.empty
+    else closeGroups (V.foldl (groupStep n) (V.empty, V.empty) (trimLast n (trimFirst n ops)))

@@ -1,0 +1,397 @@
+-- Diffing text: the crate's `TextDiff` and its tokenizers (`src/text/`), and
+-- close matches.
+--
+-- Copyright Armin Ronacher, Pierre-Étienne Meunier and Brandon Williams, and
+-- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
+-- COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.HashMap as H
+use Std.Collections.HashMap (HashMap)
+use Std.String as S
+use Std.Ordering (Ordering, andThen)
+use Std.Ordering.Ordering.*
+use Std.Num.Int as I
+use Std.Tuple (fst, snd)
+use UnicodeSegmentation (splitWordBounds, graphemes)
+use Diff.Types.*
+use Diff.Algorithms (captureWith, getDiffRatio, groupDiffOps)
+
+-- --- tokenizers -------------------------------------------------------------------------
+
+utf8Len : Char -> Int
+utf8Len c =
+  let
+    cp = charCode c
+  in if cp < 128 then 1 else if cp < 2048 then 2 else if cp < 65536 then 3 else 4
+
+-- Rust's `char::is_whitespace`.
+@pub(pkg)
+isWhitespace : Char -> Bool
+isWhitespace c =
+  let
+    cp = charCode c
+  in (cp >= 9 and cp <= 13)
+       or cp == 32
+       or cp == 133 -- U+0085
+       or cp == 160 -- U+00A0
+       or cp == 5760 -- U+1680
+       or (cp >= 8192 and cp <= 8202) -- U+2000 to U+200A
+       or cp == 8232 -- U+2028
+       or cp == 8233 -- U+2029
+       or cp == 8239 -- U+202F
+       or cp == 8287 -- U+205F
+       or cp == 12288 -- U+3000
+
+isNewline : Char -> Bool
+isNewline c = charCode c == 13 or charCode c == 10
+
+@terminating
+indexedFrom : Array Char -> Int -> Int -> Vector (Int, Char) -> Vector (Int, Char)
+indexedFrom cs i at acc =
+  if i >= arrayLen cs
+    then acc
+    else let
+      c = arrayGetOr ' ' cs i
+    in indexedFrom cs (i + 1) (at + utf8Len c) (V.pushBack acc (at, c))
+
+-- The characters of `s` with their byte offsets.
+indexed : String -> Array (Int, Char)
+indexed s = V.toArray (indexedFrom (stringToChars s) 0 0 V.empty)
+
+offsetAt : Array (Int, Char) -> Int -> Int
+offsetAt cs i = fst (arrayGetOr (0, ' ') cs i)
+
+charAt : Array (Int, Char) -> Int -> Char
+charAt cs i = snd (arrayGetOr (0, ' ') cs i)
+
+@terminating
+runsFrom
+   : (Char
+  -> Bool)
+  -> String
+  -> Array (Int, Char)
+  -> Int
+  -> Int
+  -> Vector String
+  -> Vector String
+runsFrom kind s cs i start out =
+  let
+    n = arrayLen cs
+  in if i >= n
+    then (if start < n
+      then V.pushBack out (stringSlice s (offsetAt cs start) (stringByteLength s))
+      else out)
+    else if i > start and kind (charAt cs i) != kind (charAt cs start)
+      then runsFrom kind s cs (i + 1) i (V.pushBack out (stringSlice s (offsetAt cs start) (offsetAt cs i)))
+      else runsFrom kind s cs (i + 1) start out
+
+-- `s` cut into maximal runs of characters that `kind` puts in the same class.
+runsBy : (Char -> Bool) -> String -> Vector String
+runsBy kind s = runsFrom kind s (indexed s) 0 0 V.empty
+
+@terminating
+linesFrom : String -> Int -> Int -> Int -> Vector String -> Vector String
+linesFrom s n i last out =
+  if i >= n
+    then (if last < n then V.pushBack out (stringSlice s last n) else out)
+    else if stringByteAt s i == 13
+      then if i + 1 < n and stringByteAt s (i + 1) == 10
+        then linesFrom s n (i + 2) (i + 2) (V.pushBack out (stringSlice s last (i + 2)))
+        else linesFrom s n (i + 1) (i + 1) (V.pushBack out (stringSlice s last (i + 1)))
+      else if stringByteAt s i == 10
+        then linesFrom s n (i + 1) (i + 1) (V.pushBack out (stringSlice s last (i + 1)))
+        else linesFrom s n (i + 1) last out
+
+-- Lines, each with its line ending: `\n`, `\r\n` or a lone `\r`.
+@pub
+tokenizeLines : String -> Vector String
+tokenizeLines s = linesFrom s (stringByteLength s) 0 0 V.empty
+
+-- Runs of line-ending characters, and runs of anything else.
+@pub
+tokenizeLinesAndNewlines : String -> Vector String
+tokenizeLinesAndNewlines s = runsBy isNewline s
+
+-- Runs of whitespace, and runs of anything else.
+@pub
+tokenizeWords : String -> Vector String
+tokenizeWords s = runsBy isWhitespace s
+
+-- Each character on its own.
+@pub
+tokenizeChars : String -> Vector String
+tokenizeChars s = V.map (\c -> S.fromChars #[c]) (V.fromArray (stringToChars s))
+
+-- The pieces between UAX #29 word boundaries.
+@pub
+tokenizeUnicodeWords : String -> Vector String
+tokenizeUnicodeWords s = splitWordBounds s
+
+-- Extended grapheme clusters.
+@pub
+tokenizeGraphemes : String -> Vector String
+tokenizeGraphemes s = graphemes True s
+
+-- Whether `s` ends with `\r` or `\n`.
+@pub
+endsWithNewline : String -> Bool
+endsWithNewline s =
+  let
+    n = stringByteLength s
+  in n > 0 and (stringByteAt s (n - 1) == 10 or stringByteAt s (n - 1) == 13)
+
+-- --- text diffs -------------------------------------------------------------------------
+
+-- How to diff two texts: the algorithm, and whether each token carries its
+-- own line ending. `Nothing` leaves that to the tokenizer: lines do,
+-- everything else does not. Start from `textDiffConfig`, and change it with
+-- `withAlgorithm` and `withNewlineTerminated`.
+@pub
+record TextDiffConfig = {
+  configAlgorithm : Algorithm,
+  configNewlineTerminated : Maybe Bool
+  }
+
+@pub
+textDiffConfig : TextDiffConfig
+textDiffConfig =
+  TextDiffConfig { configAlgorithm = Algorithm.Myers, configNewlineTerminated = Nothing }
+
+@pub
+withAlgorithm : Algorithm -> TextDiffConfig -> TextDiffConfig
+withAlgorithm alg c =
+  TextDiffConfig { configAlgorithm = alg, configNewlineTerminated = TextDiffConfig.configNewlineTerminated c }
+
+@pub
+withNewlineTerminated : Maybe Bool -> TextDiffConfig -> TextDiffConfig
+withNewlineTerminated nl c =
+  TextDiffConfig { configAlgorithm = TextDiffConfig.configAlgorithm c, configNewlineTerminated = nl }
+
+-- A diff of two texts, cut into tokens: `TextDiff.old d`, `TextDiff.new d`,
+-- `TextDiff.ops d`, `TextDiff.newlineTerminated d`, `TextDiff.algorithm d`.
+@pub
+record TextDiff = {
+  old : Array String,
+  new : Array String,
+  ops : Vector DiffOp,
+  newlineTerminated : Bool,
+  algorithm : Algorithm
+  }
+
+assign : (HashMap String Int, Vector Int) -> String -> (HashMap String Int, Vector Int)
+assign acc tok =
+  case acc of
+    (m, ids) ->
+      case H.lookup tok m of
+        Just id -> (m, V.pushBack ids id)
+        Nothing -> (H.insert tok (H.size m) m, V.pushBack ids (H.size m))
+
+-- Each token as a small number, the same for equal tokens on either side, so
+-- that the algorithms compare numbers. The crate does this only for long
+-- texts; the answers are the same either way.
+identify : Array String -> Array String -> (Array Int, Array Int)
+identify old new =
+  case V.foldl assign (H.empty, V.empty) (V.fromArray old) of
+    (m, oldIds) ->
+      case V.foldl assign (m, V.empty) (V.fromArray new) of
+        (_, newIds) -> (V.toArray oldIds, V.toArray newIds)
+
+diffTokens : TextDiffConfig -> Array String -> Array String -> Bool -> TextDiff
+diffTokens config old new newlineTerminated =
+  case identify old new of
+    (oldIds, newIds) ->
+      let
+        alg = TextDiffConfig.configAlgorithm config
+        ops =
+          captureWith
+            alg
+            (\i j -> arrayGetOr 0 oldIds i == arrayGetOr 0 newIds j)
+            (\i -> arrayGetOr 0 oldIds i)
+            (\j -> arrayGetOr 0 newIds j)
+            0
+            (arrayLen old)
+            0
+            (arrayLen new)
+        terminated =
+          case TextDiffConfig.configNewlineTerminated config of
+            Just b -> b
+            Nothing -> newlineTerminated
+      in TextDiff { old = old, new = new, ops = ops, newlineTerminated = terminated, algorithm = alg }
+
+diffBy : (String -> Vector String) -> Bool -> TextDiffConfig -> String -> String -> TextDiff
+diffBy tokenize terminated config old new =
+  diffTokens config (V.toArray (tokenize old)) (V.toArray (tokenize new)) terminated
+
+-- `old` and `new` diffed line by line.
+@pub
+diffLines : TextDiffConfig -> String -> String -> TextDiff
+diffLines config old new = diffBy tokenizeLines True config old new
+
+-- `old` and `new` diffed word by word, whitespace runs counting as words.
+@pub
+diffWords : TextDiffConfig -> String -> String -> TextDiff
+diffWords config old new = diffBy tokenizeWords False config old new
+
+-- `old` and `new` diffed character by character.
+@pub
+diffChars : TextDiffConfig -> String -> String -> TextDiff
+diffChars config old new = diffBy tokenizeChars False config old new
+
+-- `old` and `new` diffed by UAX #29 word bounds.
+@pub
+diffUnicodeWords : TextDiffConfig -> String -> String -> TextDiff
+diffUnicodeWords config old new = diffBy tokenizeUnicodeWords False config old new
+
+-- `old` and `new` diffed grapheme by grapheme.
+@pub
+diffGraphemes : TextDiffConfig -> String -> String -> TextDiff
+diffGraphemes config old new = diffBy tokenizeGraphemes False config old new
+
+-- Two lists of tokens diffed as they are.
+@pub
+diffSlices : TextDiffConfig -> Array String -> Array String -> TextDiff
+diffSlices config old new = diffTokens config old new False
+
+@pub
+fromLines : String -> String -> TextDiff
+fromLines old new = diffLines textDiffConfig old new
+
+@pub
+fromWords : String -> String -> TextDiff
+fromWords old new = diffWords textDiffConfig old new
+
+@pub
+fromChars : String -> String -> TextDiff
+fromChars old new = diffChars textDiffConfig old new
+
+@pub
+fromUnicodeWords : String -> String -> TextDiff
+fromUnicodeWords old new = diffUnicodeWords textDiffConfig old new
+
+@pub
+fromGraphemes : String -> String -> TextDiff
+fromGraphemes old new = diffGraphemes textDiffConfig old new
+
+@pub
+fromSlices : Array String -> Array String -> TextDiff
+fromSlices old new = diffSlices textDiffConfig old new
+
+-- How alike the texts are, from 0 to 1.
+@pub
+ratio : TextDiff -> Float32
+ratio d = getDiffRatio (TextDiff.ops d) (arrayLen (TextDiff.old d)) (arrayLen (TextDiff.new d))
+
+-- The tokens one operation covers, with their tags.
+@pub
+iterChanges : TextDiff -> DiffOp -> Vector (Change String)
+iterChanges d op = changesOf op (TextDiff.old d) (TextDiff.new d)
+
+-- Every token of both texts, in diff order.
+@pub
+iterAllChanges : TextDiff -> Vector (Change String)
+iterAllChanges d = flatMap (\op -> changesOf op (TextDiff.old d) (TextDiff.new d)) (TextDiff.ops d)
+
+-- The operations in hunks with `n` tokens of context.
+@pub
+groupedOps : TextDiff -> Int -> Vector (Vector DiffOp)
+groupedOps d n = groupDiffOps (TextDiff.ops d) n
+
+-- --- close matches ----------------------------------------------------------------------
+
+@pub(pkg)
+upperSeqRatio : Int -> Int -> Float32
+upperSeqRatio len1 len2 =
+  let
+    n = len1 + len2
+  in if n == 0
+    then toFloat32 1.0
+    else toFloat32 2.0 * toFloat32 (toFloat (if len1 < len2
+      then len1
+      else len2)) / toFloat32 (toFloat n)
+
+quickStep : HashMap String Int -> (HashMap String Int, Int) -> String -> (HashMap String Int, Int)
+quickStep counts acc word =
+  case acc of
+    (available, matches) ->
+      let
+        x =
+          case H.lookup word available of
+            Just c -> c
+            Nothing -> H.getOr 0 word counts
+      in (H.insert word (x - 1) available, if x > 0 then matches + 1 else matches)
+
+-- The crate's `QuickSeqRatio`: note that it counts `seq1`'s distinct tokens,
+-- not all of them.
+quickRatio : HashMap String Int -> Array String -> Float32
+quickRatio counts seq =
+  let
+    n = H.size counts + arrayLen seq
+  in if n == 0
+    then toFloat32 1.0
+    else case V.foldl (quickStep counts) (H.empty, 0) (V.fromArray seq) of
+      (_, matches) -> toFloat32 2.0 * toFloat32 (toFloat matches) / toFloat32 (toFloat n)
+
+-- `f`'s value as the crate turns a ratio into a `u32`: times 2^32 in single
+-- precision, then cut to 32 bits.
+score : Float32 -> Int
+score f =
+  let
+    n = floor (toFloat64 (f * toFloat32 4294967296.0))
+  in if n > 4294967295 then 4294967295 else if n < 0 then 0 else n
+
+scoreStep
+   : Array String
+  -> HashMap String Int
+  -> Float32
+  -> Vector (Int, String)
+  -> String
+  -> Vector (Int, String)
+scoreStep seq1 counts cutoff acc possibility =
+  let
+    seq2 = V.toArray (tokenizeChars possibility)
+  in if upperSeqRatio (arrayLen seq1) (arrayLen seq2) < cutoff or quickRatio counts seq2 < cutoff
+    then acc
+    else let
+      r = ratio (fromSlices seq1 seq2)
+    in if r >= cutoff then V.pushBack acc (score r, possibility) else acc
+
+-- Highest score first, then the smaller string, as the crate's heap pops
+-- `(score, Reverse(possibility))`.
+byScore : (Int, String) -> (Int, String) -> Ordering
+byScore a b = andThen (I.compare (fst b) (fst a)) (S.compare (snd a) (snd b))
+
+-- Where `x` goes among the ordered `v`: after everything not after it.
+@terminating
+placeOf : Vector (Int, String) -> (Int, String) -> Int -> Int
+placeOf v x k =
+  if k >= V.len v
+    then k
+    else case byScore x (V.getOr (0, "") v k) of
+      Less -> k
+      _ -> placeOf v x (k + 1)
+
+insertOrdered : Vector (Int, String) -> (Int, String) -> Vector (Int, String)
+insertOrdered v x = let k = placeOf v x 0 in V.append (V.pushBack (V.take v k) x) (V.drop v k)
+
+@terminating
+firstStrings : Vector (Int, String) -> Int -> Int -> Vector String -> Vector String
+firstStrings v n k out =
+  if k >= n or k >= V.len v
+    then out
+    else firstStrings v n (k + 1) (V.pushBack out (snd (V.getOr (0, "") v k)))
+
+-- The `n` of `possibilities` most like `word`, best first, of those at least
+-- `cutoff` alike. (They are put in order one at a time, rather than by
+-- `Std.Sort`, which makes Silo use gigabytes of memory to compile this.)
+@pub
+getCloseMatches : String -> Vector String -> Int -> Float32 -> Vector String
+getCloseMatches word possibilities n cutoff =
+  let
+    seq1 = V.toArray (tokenizeChars word)
+    counts =
+      V.foldl (\m w ->
+        H.insertWith (\(new : Int) (old : Int) -> old + 1) w 1 m) H.empty (V.fromArray seq1)
+    scored = V.foldl (scoreStep seq1 counts cutoff) V.empty possibilities
+  in firstStrings (V.foldl insertOrdered V.empty scored) n 0 V.empty

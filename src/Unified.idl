@@ -1,0 +1,115 @@
+-- Unified diffs, as `diff -u` and `git diff` print them: the crate's
+-- `src/udiff.rs`.
+--
+-- Copyright Armin Ronacher, Pierre-Étienne Meunier and Brandon Williams, and
+-- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
+-- COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Tuple (fst, snd)
+use Std.Bool (not)
+use Diff.Types.*
+use Diff.Algorithms (keepIf)
+use Diff.Text (TextDiff, groupedOps, endsWithNewline, diffLines, textDiffConfig, withAlgorithm)
+
+-- How to print a text diff as a unified diff: the diff; how many unchanged
+-- lines to show around each change (`contextRadius`); whether a last line
+-- without a newline gets `\ No newline at end of file`
+-- (`missingNewlineHint`); and the `---` and `+++` file names, if any
+-- (`header`). Change them with `withContextRadius`, `withMissingNewlineHint`
+-- and `withHeader`.
+@pub
+record UnifiedDiff = {
+  diff : TextDiff,
+  contextRadius : Int,
+  missingNewlineHint : Bool,
+  header : Maybe (String, String)
+  }
+
+-- The crate's defaults: three lines of context, the hint, no header.
+@pub
+unifiedDiff : TextDiff -> UnifiedDiff
+unifiedDiff d =
+  UnifiedDiff { diff = d, contextRadius = 3, missingNewlineHint = True, header = Nothing }
+
+@pub
+withContextRadius : Int -> UnifiedDiff -> UnifiedDiff
+withContextRadius n u =
+  UnifiedDiff { diff = UnifiedDiff.diff u, contextRadius = n, missingNewlineHint = UnifiedDiff.missingNewlineHint u, header = UnifiedDiff.header u }
+
+@pub
+withMissingNewlineHint : Bool -> UnifiedDiff -> UnifiedDiff
+withMissingNewlineHint hint u =
+  UnifiedDiff { diff = UnifiedDiff.diff u, contextRadius = UnifiedDiff.contextRadius u, missingNewlineHint = hint, header = UnifiedDiff.header u }
+
+@pub
+withHeader : Maybe (String, String) -> UnifiedDiff -> UnifiedDiff
+withHeader names u =
+  UnifiedDiff { diff = UnifiedDiff.diff u, contextRadius = UnifiedDiff.contextRadius u, missingNewlineHint = UnifiedDiff.missingNewlineHint u, header = names }
+
+-- A hunk's range, as `start,length`, or `start` alone for one line.
+hunkRange : Int -> Int -> String
+hunkRange start stop =
+  let
+    len = if stop > start then stop - start else 0
+  in if len == 1 then "${start + 1}" else "${if len == 0 then start else start + 1},${len}"
+
+-- The `@@ -a,b +c,d @@` line for a hunk of `ops`.
+@pub
+hunkHeader : Vector DiffOp -> String
+hunkHeader ops =
+  let
+    first = V.getOr (DiffOp.Equal 0 0 0) ops 0
+    last = V.getOr (DiffOp.Equal 0 0 0) ops (V.len ops - 1)
+    old = hunkRange (fst (oldRange first)) (snd (oldRange last))
+    new = hunkRange (fst (newRange first)) (snd (newRange last))
+  in "@@ -${old} +${new} @@"
+
+-- The operations of each hunk.
+@pub
+hunks : UnifiedDiff -> Vector (Vector DiffOp)
+hunks u =
+  keepIf (\(ops : Vector DiffOp) ->
+    not (V.isEmpty ops)) (groupedOps (UnifiedDiff.diff u) (UnifiedDiff.contextRadius u))
+
+lineOf : Bool -> String -> Change String -> String
+lineOf terminated hint c =
+  let
+    body = tagSymbol (Change.tag c) ++ Change.value c
+  in if not terminated
+    then body ++ "\n"
+    else if endsWithNewline (Change.value c) then body else body ++ hint ++ "\n"
+
+-- One hunk as text.
+@pub
+hunkText : UnifiedDiff -> Vector DiffOp -> String
+hunkText u ops =
+  let
+    d = UnifiedDiff.diff u
+    changes = flatMap (\op -> changesOf op (TextDiff.old d) (TextDiff.new d)) ops
+    hint = if UnifiedDiff.missingNewlineHint u then "\n\\ No newline at end of file" else ""
+  in if V.isEmpty changes
+    then ""
+    else S.concatAll (V.toList (V.pushFront (V.map (lineOf (TextDiff.newlineTerminated d) hint) changes) (hunkHeader ops ++ "\n")))
+
+-- The whole unified diff as text: the header, if there is one and anything
+-- changed, and every hunk.
+@pub
+unifiedDiffText : UnifiedDiff -> String
+unifiedDiffText u =
+  let
+    parts = V.map (\ops -> hunkText u ops) (hunks u)
+    head =
+      case UnifiedDiff.header u of
+        Just (a, b) -> if V.isEmpty parts then "" else "--- ${a}\n+++ ${b}\n"
+        Nothing -> ""
+  in head ++ S.concatAll (V.toList parts)
+
+-- `old` and `new` diffed by lines with `alg`, as a unified diff with `n` lines
+-- of context and, if given, a header naming the two files.
+@pub
+unifiedDiffOf : Algorithm -> String -> String -> Int -> Maybe (String, String) -> String
+unifiedDiffOf alg old new n names =
+  unifiedDiffText (withHeader names (withContextRadius n (unifiedDiff (diffLines (withAlgorithm alg textDiffConfig) old new))))

@@ -1,0 +1,211 @@
+-- Inline changes: within a replaced run of lines, which words changed. The
+-- crate's `src/text/inline.rs`.
+--
+-- Copyright Armin Ronacher, Pierre-Étienne Meunier and Brandon Williams, and
+-- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
+-- COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Tuple (fst, snd)
+use Std.Bool (not)
+use Diff.Types.*
+use Diff.Algorithms (captureWith, getDiffRatio)
+use Diff.Text (TextDiff, tokenizeUnicodeWords, tokenizeWords, tokenizeLinesAndNewlines, endsWithNewline, upperSeqRatio)
+
+-- One line of a replaced run, with its pieces marked: `True` for a piece that
+-- changed. Read with `InlineChange.inlineTag c`, `InlineChange.inlineOldIndex c`,
+-- `InlineChange.inlineNewIndex c` and `InlineChange.values c`.
+@pub
+record InlineChange = {
+  inlineTag : ChangeTag,
+  inlineOldIndex : Maybe Int,
+  inlineNewIndex : Maybe Int,
+  values : Vector (Bool, String)
+  }
+
+-- Whether the line lacks a line ending.
+@pub
+inlineMissingNewline : InlineChange -> Bool
+inlineMissingNewline c =
+  case V.get (InlineChange.values c) (V.len (InlineChange.values c) - 1) of
+    Just (_, s) -> not (endsWithNewline s)
+    Nothing -> False
+
+marked : String -> (Bool, String) -> String
+marked marker p = case p of (emph, s) -> if emph then marker ++ s ++ marker else s
+
+-- The line with changed pieces wrapped in `-` or `+`, as the crate displays it.
+@pub
+inlineChangeText : InlineChange -> String
+inlineChangeText c =
+  let
+    marker =
+      case InlineChange.inlineTag c of
+        ChangeTag.Delete -> "-"
+        ChangeTag.Insert -> "+"
+        ChangeTag.Equal -> ""
+  in S.concatAll (V.toList (V.map (marked marker) (InlineChange.values c))) ++ (if inlineMissingNewline c
+    then "\n"
+    else "")
+
+minRatio : Float32
+minRatio = toFloat32 0.5
+
+inlineChange : ChangeTag -> Maybe Int -> Maybe Int -> Vector (Bool, String) -> InlineChange
+inlineChange t oi ni vs =
+  InlineChange { inlineTag = t, inlineOldIndex = oi, inlineNewIndex = ni, values = vs }
+
+plain : Change String -> InlineChange
+plain ch =
+  inlineChange (Change.tag ch) (Change.oldIndex ch) (Change.newIndex ch) (V.singleton (False, Change.value ch))
+
+wordsOf : Int -> (Int, Vector (String, Int, Int)) -> String -> (Int, Vector (String, Int, Int))
+wordsOf si acc w =
+  case acc of (offset, out) -> (offset + stringByteLength w, V.pushBack out (w, si, offset))
+
+-- The words of several strings, each with which string it is from and where.
+multiLookup : (String -> Vector String) -> Array String -> Array (String, Int, Int)
+multiLookup tokenize strings =
+  V.toArray
+    (flatMap
+      (\si -> snd (V.foldl (wordsOf si) (0, V.empty) (tokenize (arrayGetOr "" strings si))))
+      (V.range 0 (arrayLen strings)))
+
+flushSlice : Array String -> Maybe (Int, Int, Int) -> Vector (Int, String) -> Vector (Int, String)
+flushSlice strings last out =
+  case last of
+    Just (si, start, l) ->
+      V.pushBack out (si, stringSlice (arrayGetOr "" strings si) start (start + l))
+    Nothing -> out
+
+sliceStep
+   : Array String
+  -> Array (String, Int, Int)
+  -> Int
+  -> (Maybe (Int, Int, Int), Vector (Int, String))
+  -> Int
+  -> (Maybe (Int, Int, Int), Vector (Int, String))
+sliceStep strings seqs idx acc k =
+  case acc of
+    (last, out) ->
+      case arrayGetOr ("", 0, 0) seqs (idx + k) of
+        (s, si, offset) ->
+          case last of
+            Just (lsi, start, l) ->
+              if lsi == si
+                then (Just (si, start, l + stringByteLength s), out)
+                else (Just (si, offset, stringByteLength s), flushSlice strings last out)
+            Nothing -> (Just (si, offset, stringByteLength s), out)
+
+-- The words from `idx` for `len`, joined into one piece per string they came
+-- from: the crate's `get_original_slices`.
+originalSlices : Array String -> Array (String, Int, Int) -> Int -> Int -> Vector (Int, String)
+originalSlices strings seqs idx len =
+  case V.foldl (sliceStep strings seqs idx) (Nothing, V.empty) (V.range 0 len) of
+    (last, out) -> flushSlice strings last out
+
+-- `values` with `s` added to line `idx`: split at line endings, and marked,
+-- if it is emphasized.
+pushValues
+   : Vector (Vector (Bool, String))
+  -> Int
+  -> Bool
+  -> String
+  -> Vector (Vector (Bool, String))
+pushValues values idx emphasized s =
+  let
+    grown =
+      if V.len values > idx
+        then values
+        else V.append values (V.replicate (idx + 1 - V.len values) V.empty)
+    added =
+      if emphasized
+        then V.map (\seg -> (not (endsWithNewline seg), seg)) (tokenizeLinesAndNewlines s)
+        else V.singleton (False, s)
+  in V.set grown idx (V.append (V.getOr V.empty grown idx) added)
+
+addSlices
+   : Vector (Vector (Bool, String))
+  -> Vector (Int, String)
+  -> Bool
+  -> Vector (Vector (Bool, String))
+addSlices values slices emphasized =
+  V.foldl (\vs (p : (Int, String)) ->
+    case p of (si, s) -> pushValues vs si emphasized s) values slices
+
+word : Array (String, Int, Int) -> Int -> String
+word seqs i = case arrayGetOr ("", 0, 0) seqs i of (w, _, _) -> w
+
+-- The inline changes of `op`, splitting lines into words with `tokenize`.
+@pub
+inlineChangesWith : (String -> Vector String) -> TextDiff -> DiffOp -> Vector InlineChange
+inlineChangesWith tokenize d op =
+  let
+    fallback = V.map plain (changesOf op (TextDiff.old d) (TextDiff.new d))
+  in case asTagTuple op of
+    (DiffTag.Replace, (oa, ob), (na, nb)) ->
+      if upperSeqRatio (ob - oa) (nb - na) < minRatio
+        then fallback
+        else replaced tokenize fallback (arraySlice (TextDiff.old d) oa ob) (arraySlice (TextDiff.new d) na nb) oa na
+    _ -> fallback
+
+replaced
+   : (String
+  -> Vector String)
+  -> Vector InlineChange
+  -> Array String
+  -> Array String
+  -> Int
+  -> Int
+  -> Vector InlineChange
+replaced tokenize fallback oldSlices newSlices oa na =
+  let
+    oldSeqs = multiLookup tokenize oldSlices
+    newSeqs = multiLookup tokenize newSlices
+    ops =
+      captureWith
+        Algorithm.Patience
+        (\i j -> word oldSeqs i == word newSeqs j)
+        (word oldSeqs)
+        (word newSeqs)
+        0
+        (arrayLen oldSeqs)
+        0
+        (arrayLen newSeqs)
+  in if getDiffRatio ops (arrayLen oldSeqs) (arrayLen newSeqs) < minRatio
+    then fallback
+    else let
+      step =
+        \(acc : (Vector (Vector (Bool, String)), Vector (Vector (Bool, String)))) (o : DiffOp) ->
+          case acc of
+            (olds, news) ->
+              case o of
+                DiffOp.Equal oi ni l ->
+                  (addSlices olds (originalSlices oldSlices oldSeqs oi l) False, addSlices news (originalSlices newSlices newSeqs ni l) False)
+                DiffOp.Delete oi l _ ->
+                  (addSlices olds (originalSlices oldSlices oldSeqs oi l) True, news)
+                DiffOp.Insert _ ni l ->
+                  (olds, addSlices news (originalSlices newSlices newSeqs ni l) True)
+                DiffOp.Replace oi ol ni nl ->
+                  (addSlices olds (originalSlices oldSlices oldSeqs oi ol) True, addSlices news (originalSlices newSlices newSeqs ni nl) True)
+    in case V.foldl step (V.empty, V.empty) ops of
+      (olds, news) ->
+        V.append
+          (V.map (\k ->
+            inlineChange ChangeTag.Delete (Just (oa + k)) Nothing (V.getOr V.empty olds k)) (V.range 0 (V.len olds)))
+          (V.map (\k ->
+            inlineChange ChangeTag.Insert Nothing (Just (na + k)) (V.getOr V.empty news k)) (V.range 0 (V.len news)))
+
+-- The inline changes of `op`, by Unicode word bounds, as the crate with its
+-- `unicode` feature finds them.
+@pub
+iterInlineChanges : TextDiff -> DiffOp -> Vector InlineChange
+iterInlineChanges d op = inlineChangesWith tokenizeUnicodeWords d op
+
+-- The inline changes of `op`, by runs of whitespace and non-whitespace, as the
+-- crate without its `unicode` feature finds them.
+@pub
+iterInlineChangesByWords : TextDiff -> DiffOp -> Vector InlineChange
+iterInlineChangesByWords d op = inlineChangesWith tokenizeWords d op

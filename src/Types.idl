@@ -1,0 +1,178 @@
+-- The crate's types: algorithms, operations and changes (`src/types.rs`).
+--
+-- Copyright Armin Ronacher, Pierre-Étienne Meunier and Brandon Williams, and
+-- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
+-- COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Tuple (snd)
+
+-- `f` of each element of `v`, one after another. (By a fold:
+-- `Std.Collections.Vector.concatMap` can make Silo use gigabytes of memory to
+-- compile.)
+@pub(pkg)
+flatMap : {a b : Type} -> (a -> Vector b) -> Vector a -> Vector b
+flatMap f v = V.foldl (\acc x -> V.append acc (f x)) V.empty v
+
+-- How to find the differences: `Myers`, Myers' O(ND) algorithm, the shortest
+-- edit script; `Patience`, where lines that occur once on each side anchor
+-- the rest, which tends to line up blocks of code the way a person would;
+-- `Lcs`, the longest common subsequence, by dynamic programming.
+@pub
+@derive(PartialEq, Debug)
+data Algorithm = Myers | Patience | Lcs
+
+-- What happened to one element.
+@pub
+@derive(PartialEq, Debug)
+data ChangeTag = Equal | Delete | Insert
+
+-- The prefix a unified diff gives a line with this tag.
+@pub
+tagSymbol : ChangeTag -> String
+tagSymbol t =
+  case t of
+    ChangeTag.Equal -> " "
+    ChangeTag.Delete -> "-"
+    ChangeTag.Insert -> "+"
+
+-- What an operation does.
+@pub
+@derive(PartialEq, Debug)
+data DiffTag = Equal | Delete | Insert | Replace
+
+-- One step of a diff, in the crate's terms:
+--
+-- - `Equal oldIndex newIndex len`: `len` elements the same on both sides;
+-- - `Delete oldIndex oldLen newIndex`: `oldLen` elements gone from the old side;
+-- - `Insert oldIndex newIndex newLen`: `newLen` elements new on the new side;
+-- - `Replace oldIndex oldLen newIndex newLen`: old elements replaced by new ones.
+@pub
+@derive(PartialEq, Debug)
+data DiffOp = Equal Int Int Int | Delete Int Int Int | Insert Int Int Int | Replace Int Int Int Int
+
+-- The operation's tag, and its old and new ranges as `(start, end)`.
+@pub
+asTagTuple : DiffOp -> (DiffTag, (Int, Int), (Int, Int))
+asTagTuple op =
+  case op of
+    DiffOp.Equal o n l -> (DiffTag.Equal, (o, o + l), (n, n + l))
+    DiffOp.Delete o ol n -> (DiffTag.Delete, (o, o + ol), (n, n))
+    DiffOp.Insert o n nl -> (DiffTag.Insert, (o, o), (n, n + nl))
+    DiffOp.Replace o ol n nl -> (DiffTag.Replace, (o, o + ol), (n, n + nl))
+
+@pub
+opTag : DiffOp -> DiffTag
+opTag op = case asTagTuple op of (t, _, _) -> t
+
+-- The old elements the operation covers, as `(start, end)`.
+@pub
+oldRange : DiffOp -> (Int, Int)
+oldRange op = case asTagTuple op of (_, r, _) -> r
+
+-- The new elements the operation covers, as `(start, end)`.
+@pub
+newRange : DiffOp -> (Int, Int)
+newRange op = case asTagTuple op of (_, _, r) -> r
+
+@pub(pkg)
+isEmptyOp : DiffOp -> Bool
+isEmptyOp op = case asTagTuple op of (_, (a, b), (c, d)) -> a >= b and c >= d
+
+-- `op` with `offset` added to both indices and `len` to its lengths.
+adjust : DiffOp -> Int -> Int -> DiffOp
+adjust op offset len =
+  case op of
+    DiffOp.Equal o n l -> DiffOp.Equal (o + offset) (n + offset) (l + len)
+    DiffOp.Delete o ol n -> DiffOp.Delete (o + offset) (ol + len) (n + offset)
+    DiffOp.Insert o n nl -> DiffOp.Insert (o + offset) (n + offset) (nl + len)
+    DiffOp.Replace o ol n nl -> DiffOp.Replace (o + offset) (ol + len) (n + offset) (nl + len)
+
+@pub(pkg)
+shiftLeft : DiffOp -> Int -> DiffOp
+shiftLeft op k = adjust op (0 - k) 0
+
+@pub(pkg)
+shiftRight : DiffOp -> Int -> DiffOp
+shiftRight op k = adjust op k 0
+
+@pub(pkg)
+growLeft : DiffOp -> Int -> DiffOp
+growLeft op k = adjust op (0 - k) k
+
+@pub(pkg)
+growRight : DiffOp -> Int -> DiffOp
+growRight op k = adjust op 0 k
+
+@pub(pkg)
+shrinkLeft : DiffOp -> Int -> DiffOp
+shrinkLeft op k = adjust op 0 (0 - k)
+
+@pub(pkg)
+shrinkRight : DiffOp -> Int -> DiffOp
+shrinkRight op k = adjust op k (0 - k)
+
+-- One element's part in a diff: its tag, where it is on each side, and the
+-- element. Read with `Change.tag c`, `Change.oldIndex c`, `Change.newIndex c`
+-- and `Change.value c`.
+@pub
+record Change a = {
+  tag : ChangeTag,
+  oldIndex : Maybe Int,
+  newIndex : Maybe Int,
+  value : a
+  }
+
+change : {a : Type} -> ChangeTag -> Maybe Int -> Maybe Int -> a -> Change a
+change t oi ni x = Change { tag = t, oldIndex = oi, newIndex = ni, value = x }
+
+numbered : {a : Type} -> (Int, Vector (Int, a)) -> a -> (Int, Vector (Int, a))
+numbered acc x = case acc of (i, out) -> (i + 1, V.pushBack out (i, x))
+
+-- The elements of `xs` from `from`, `len` of them, each with its index. (By a
+-- fold: `Std.Collections.Vector.zip` makes Silo use gigabytes of memory to
+-- compile.)
+run : {a : Type} -> Array a -> Int -> Int -> Vector (Int, a)
+run xs from len =
+  snd (V.foldl numbered (from, V.empty) (V.fromArray (arraySlice xs from (from + len))))
+
+equalChanges : {a : Type} -> Array a -> Int -> Int -> Int -> Vector (Change a)
+equalChanges old o n l =
+  V.map (\(p : (Int, a)) ->
+    case p of (i, x) -> change ChangeTag.Equal (Just i) (Just (n + (i - o))) x) (run old o l)
+
+deletedChanges : {a : Type} -> Array a -> Int -> Int -> Vector (Change a)
+deletedChanges old o l =
+  V.map (\(p : (Int, a)) ->
+    case p of (i, x) -> change ChangeTag.Delete (Just i) Nothing x) (run old o l)
+
+insertedChanges : {a : Type} -> Array a -> Int -> Int -> Vector (Change a)
+insertedChanges new n l =
+  V.map (\(p : (Int, a)) ->
+    case p of (i, x) -> change ChangeTag.Insert Nothing (Just i) x) (run new n l)
+
+-- The changes an operation stands for, element by element: the crate's
+-- `iter_changes`.
+@pub
+changesOf : {a : Type} -> DiffOp -> Array a -> Array a -> Vector (Change a)
+changesOf op old new =
+  case op of
+    DiffOp.Equal o n l -> equalChanges old o n l
+    DiffOp.Delete o l _ -> deletedChanges old o l
+    DiffOp.Insert _ n l -> insertedChanges new n l
+    DiffOp.Replace o ol n nl -> V.append (deletedChanges old o ol) (insertedChanges new n nl)
+
+part : {a : Type} -> Array a -> Int -> Int -> Array a
+part xs from len = arraySlice xs from (from + len)
+
+-- The runs of elements an operation stands for: the crate's `iter_slices`.
+@pub
+slicesOf : {a : Type} -> DiffOp -> Array a -> Array a -> Vector (ChangeTag, Array a)
+slicesOf op old new =
+  case op of
+    DiffOp.Equal o _ l -> V.singleton (ChangeTag.Equal, part old o l)
+    DiffOp.Delete o l _ -> V.singleton (ChangeTag.Delete, part old o l)
+    DiffOp.Insert _ n l -> V.singleton (ChangeTag.Insert, part new n l)
+    DiffOp.Replace o ol n nl ->
+      V.pushBack (V.singleton (ChangeTag.Delete, part old o ol)) (ChangeTag.Insert, part new n nl)
