@@ -54,8 +54,8 @@ commonSuffixLen same oa ob na nb =
     then 0
     else suffixFrom same ob nb (if ob - oa < nb - na then ob - oa else nb - na) 0
 
--- The elements of `v` that pass `keep`. (`Std.Collections.Vector.filter` makes
--- Silo use gigabytes of memory to compile, so a fold does it here.)
+-- The elements of `v` that pass `keep`. (`Std.Collections.Vector.filter` here
+-- made Silo use gigabytes of memory to compile the package, so a fold does it.)
 @pub(pkg)
 keepIf : {a : Type} -> (a -> Bool) -> Vector a -> Vector a
 keepIf keep v = V.foldl (\acc x -> if keep x then V.pushBack acc x else acc) V.empty v

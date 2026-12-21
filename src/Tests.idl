@@ -102,7 +102,7 @@ partsText : Vector (ChangeTag, String) -> Vector String
 partsText ps = V.map partText ps
 
 -- The first element of `v` that passes `keep`. (`Std.Collections.Vector.find`,
--- like its `filter`, makes Silo use gigabytes of memory to compile.)
+-- like its `filter`, made Silo use gigabytes of memory to compile this.)
 firstWhere : {a : Type} -> (a -> Bool) -> Vector a -> Maybe a
 firstWhere keep v =
   V.foldl

@@ -131,8 +131,8 @@ numbered : {a : Type} -> (Int, Vector (Int, a)) -> a -> (Int, Vector (Int, a))
 numbered acc x = case acc of (i, out) -> (i + 1, V.pushBack out (i, x))
 
 -- The elements of `xs` from `from`, `len` of them, each with its index. (By a
--- fold: `Std.Collections.Vector.zip` makes Silo use gigabytes of memory to
--- compile.)
+-- fold: `Std.Collections.Vector.zip` made Silo use gigabytes of memory to
+-- compile this.)
 run : {a : Type} -> Array a -> Int -> Int -> Vector (Int, a)
 run xs from len =
   snd (V.foldl numbered (from, V.empty) (V.fromArray (arraySlice xs from (from + len))))

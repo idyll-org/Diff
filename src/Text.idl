@@ -384,7 +384,7 @@ firstStrings v n k out =
 
 -- The `n` of `possibilities` most like `word`, best first, of those at least
 -- `cutoff` alike. (They are put in order one at a time, rather than by
--- `Std.Sort`, which makes Silo use gigabytes of memory to compile this.)
+-- `Std.Sort`, which made Silo use gigabytes of memory to compile this.)
 @pub
 getCloseMatches : String -> Vector String -> Int -> Float32 -> Vector String
 getCloseMatches word possibilities n cutoff =
