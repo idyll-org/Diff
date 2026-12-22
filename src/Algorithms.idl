@@ -67,10 +67,7 @@ maxD len1 len2 = (len1 + len2 + 1) / 2 + 1
 
 -- What every step of one Myers diff shares: the comparison, and the offset
 -- of diagonal 0 in the two arrays of furthest reaches.
-record Ctx = {
-  same : Int -> Int -> Bool,
-  top : Int
-  }
+record Ctx = { same : Int -> Int -> Bool, top : Int }
 
 -- The arrays of furthest reaches, forwards and backwards, which the crate
 -- keeps from one middle snake to the next, and the operations so far.
@@ -228,11 +225,7 @@ myers same oa ob na nb =
 -- --- LCS ------------------------------------------------------------------------------
 
 -- The LCS table, `newLen + 1` rows of `oldLen + 1`.
-record Table = {
-  cells : Vector Int,
-  rows : Int,
-  width : Int
-  }
+record Table = { cells : Vector Int, rows : Int, width : Int }
 
 at : Table -> Int -> Int -> Int
 at t i j =
@@ -250,7 +243,11 @@ fillCell same i j t =
           a = at t (i + 1) j
           b = at t i (j + 1)
         in if a > b then a else b
-  in Table { cells = V.set (Table.cells t) (i * Table.width t + j) v, rows = Table.rows t, width = Table.width t }
+  in Table {
+    cells = V.set (Table.cells t) (i * Table.width t + j) v,
+    rows = Table.rows t,
+    width = Table.width t
+  }
 
 @terminating
 fillRow : (Int -> Int -> Bool) -> Int -> Int -> Table -> Table
@@ -263,9 +260,7 @@ fillRows same oldLen i t =
 
 @terminating
 walk
-   : (Int
-  -> Int
-  -> Bool)
+   : (Int -> Int -> Bool)
   -> Table
   -> Int
   -> Int
@@ -366,13 +361,9 @@ pairsOf op =
 patience
    : {k : Type}
   -> {auto h : Hash k}
-  -> (Int
-  -> Int
-  -> Bool)
-  -> (Int
-  -> k)
-  -> (Int
-  -> k)
+  -> (Int -> Int -> Bool)
+  -> (Int -> k)
+  -> (Int -> k)
   -> Int
   -> Int
   -> Int
@@ -405,7 +396,8 @@ patience same oldKey newKey oa ob na nb =
 
 -- The `Replace` hook's state: a pending delete, insert and equal, and the
 -- operations so far.
-data RState = RState (Maybe (Int, Int, Int)) (Maybe (Int, Int, Int)) (Maybe (Int, Int, Int)) (Vector DiffOp)
+data RState
+  = RState (Maybe (Int, Int, Int)) (Maybe (Int, Int, Int)) (Maybe (Int, Int, Int)) (Vector DiffOp)
 
 flushEq : RState -> RState
 flushEq st =
@@ -634,13 +626,9 @@ captureWith
    : {k : Type}
   -> {auto h : Hash k}
   -> Algorithm
-  -> (Int
-  -> Int
-  -> Bool)
-  -> (Int
-  -> k)
-  -> (Int
-  -> k)
+  -> (Int -> Int -> Bool)
+  -> (Int -> k)
+  -> (Int -> k)
   -> Int
   -> Int
   -> Int

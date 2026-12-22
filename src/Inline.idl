@@ -23,7 +23,7 @@ record InlineChange = {
   inlineOldIndex : Maybe Int,
   inlineNewIndex : Maybe Int,
   values : Vector (Bool, String)
-  }
+}
 
 -- Whether the line lacks a line ending.
 @pub
@@ -152,8 +152,7 @@ inlineChangesWith tokenize d op =
     _ -> fallback
 
 replaced
-   : (String
-  -> Vector String)
+   : (String -> Vector String)
   -> Vector InlineChange
   -> Array String
   -> Array String
