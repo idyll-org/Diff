@@ -68,8 +68,7 @@ charAt cs i = snd (arrayGetOr (0, ' ') cs i)
 
 @terminating
 runsFrom
-   : (Char
-  -> Bool)
+   : (Char -> Bool)
   -> String
   -> Array (Int, Char)
   -> Int
@@ -149,10 +148,7 @@ endsWithNewline s =
 -- everything else does not. Start from `textDiffConfig`, and change it with
 -- `withAlgorithm` and `withNewlineTerminated`.
 @pub
-record TextDiffConfig = {
-  configAlgorithm : Algorithm,
-  configNewlineTerminated : Maybe Bool
-  }
+record TextDiffConfig = { configAlgorithm : Algorithm, configNewlineTerminated : Maybe Bool }
 
 @pub
 textDiffConfig : TextDiffConfig
@@ -162,12 +158,18 @@ textDiffConfig =
 @pub
 withAlgorithm : Algorithm -> TextDiffConfig -> TextDiffConfig
 withAlgorithm alg c =
-  TextDiffConfig { configAlgorithm = alg, configNewlineTerminated = TextDiffConfig.configNewlineTerminated c }
+  TextDiffConfig {
+    configAlgorithm = alg,
+    configNewlineTerminated = TextDiffConfig.configNewlineTerminated c
+  }
 
 @pub
 withNewlineTerminated : Maybe Bool -> TextDiffConfig -> TextDiffConfig
 withNewlineTerminated nl c =
-  TextDiffConfig { configAlgorithm = TextDiffConfig.configAlgorithm c, configNewlineTerminated = nl }
+  TextDiffConfig {
+    configAlgorithm = TextDiffConfig.configAlgorithm c,
+    configNewlineTerminated = nl
+  }
 
 -- A diff of two texts, cut into tokens: `TextDiff.old d`, `TextDiff.new d`,
 -- `TextDiff.ops d`, `TextDiff.newlineTerminated d`, `TextDiff.algorithm d`.
@@ -178,7 +180,7 @@ record TextDiff = {
   ops : Vector DiffOp,
   newlineTerminated : Bool,
   algorithm : Algorithm
-  }
+}
 
 assign : (HashMap String Int, Vector Int) -> String -> (HashMap String Int, Vector Int)
 assign acc tok =
@@ -218,7 +220,13 @@ diffTokens config old new newlineTerminated =
           case TextDiffConfig.configNewlineTerminated config of
             Just b -> b
             Nothing -> newlineTerminated
-      in TextDiff { old = old, new = new, ops = ops, newlineTerminated = terminated, algorithm = alg }
+      in TextDiff {
+        old = old,
+        new = new,
+        ops = ops,
+        newlineTerminated = terminated,
+        algorithm = alg
+      }
 
 diffBy : (String -> Vector String) -> Bool -> TextDiffConfig -> String -> String -> TextDiff
 diffBy tokenize terminated config old new =

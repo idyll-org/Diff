@@ -26,7 +26,7 @@ record UnifiedDiff = {
   contextRadius : Int,
   missingNewlineHint : Bool,
   header : Maybe (String, String)
-  }
+}
 
 -- The crate's defaults: three lines of context, the hint, no header.
 @pub
@@ -37,17 +37,32 @@ unifiedDiff d =
 @pub
 withContextRadius : Int -> UnifiedDiff -> UnifiedDiff
 withContextRadius n u =
-  UnifiedDiff { diff = UnifiedDiff.diff u, contextRadius = n, missingNewlineHint = UnifiedDiff.missingNewlineHint u, header = UnifiedDiff.header u }
+  UnifiedDiff {
+    diff = UnifiedDiff.diff u,
+    contextRadius = n,
+    missingNewlineHint = UnifiedDiff.missingNewlineHint u,
+    header = UnifiedDiff.header u
+  }
 
 @pub
 withMissingNewlineHint : Bool -> UnifiedDiff -> UnifiedDiff
 withMissingNewlineHint hint u =
-  UnifiedDiff { diff = UnifiedDiff.diff u, contextRadius = UnifiedDiff.contextRadius u, missingNewlineHint = hint, header = UnifiedDiff.header u }
+  UnifiedDiff {
+    diff = UnifiedDiff.diff u,
+    contextRadius = UnifiedDiff.contextRadius u,
+    missingNewlineHint = hint,
+    header = UnifiedDiff.header u
+  }
 
 @pub
 withHeader : Maybe (String, String) -> UnifiedDiff -> UnifiedDiff
 withHeader names u =
-  UnifiedDiff { diff = UnifiedDiff.diff u, contextRadius = UnifiedDiff.contextRadius u, missingNewlineHint = UnifiedDiff.missingNewlineHint u, header = names }
+  UnifiedDiff {
+    diff = UnifiedDiff.diff u,
+    contextRadius = UnifiedDiff.contextRadius u,
+    missingNewlineHint = UnifiedDiff.missingNewlineHint u,
+    header = names
+  }
 
 -- A hunk's range, as `start,length`, or `start` alone for one line.
 hunkRange : Int -> Int -> String

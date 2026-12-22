@@ -117,12 +117,7 @@ shrinkRight op k = adjust op k (0 - k)
 -- element. Read with `Change.tag c`, `Change.oldIndex c`, `Change.newIndex c`
 -- and `Change.value c`.
 @pub
-record Change a = {
-  tag : ChangeTag,
-  oldIndex : Maybe Int,
-  newIndex : Maybe Int,
-  value : a
-  }
+record Change a = { tag : ChangeTag, oldIndex : Maybe Int, newIndex : Maybe Int, value : a }
 
 change : {a : Type} -> ChangeTag -> Maybe Int -> Maybe Int -> a -> Change a
 change t oi ni x = Change { tag = t, oldIndex = oi, newIndex = ni, value = x }
