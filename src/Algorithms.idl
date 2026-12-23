@@ -30,29 +30,29 @@ use Diff.Types.*
 
 @terminating
 prefixFrom : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
-prefixFrom same oa na n k =
-  if k < n and same (oa + k) (na + k) then prefixFrom same oa na n (k + 1) else k
+prefixFrom same oa na n k
+  | k < n and same (oa + k) (na + k) = prefixFrom same oa na n (k + 1)
+  | otherwise = k
 
 @terminating
 suffixFrom : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
-suffixFrom same ob nb n k =
-  if k < n and same (ob - 1 - k) (nb - 1 - k) then suffixFrom same ob nb n (k + 1) else k
+suffixFrom same ob nb n k
+  | k < n and same (ob - 1 - k) (nb - 1 - k) = suffixFrom same ob nb n (k + 1)
+  | otherwise = k
 
 -- How many elements match from the starts of `oa..ob` and `na..nb`.
 @pub(pkg)
 commonPrefixLen : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
-commonPrefixLen same oa ob na nb =
-  if oa >= ob or na >= nb
-    then 0
-    else prefixFrom same oa na (if ob - oa < nb - na then ob - oa else nb - na) 0
+commonPrefixLen same oa ob na nb
+  | oa >= ob or na >= nb = 0
+  | otherwise = prefixFrom same oa na (if ob - oa < nb - na then ob - oa else nb - na) 0
 
 -- How many elements match from the ends of `oa..ob` and `na..nb`.
 @pub(pkg)
 commonSuffixLen : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int
-commonSuffixLen same oa ob na nb =
-  if oa >= ob or na >= nb
-    then 0
-    else suffixFrom same ob nb (if ob - oa < nb - na then ob - oa else nb - na) 0
+commonSuffixLen same oa ob na nb
+  | oa >= ob or na >= nb = 0
+  | otherwise = suffixFrom same ob nb (if ob - oa < nb - na then ob - oa else nb - na) 0
 
 -- The elements of `v` that pass `keep`. (`Std.Collections.Vector.filter` here
 -- made Silo use gigabytes of memory to compile the package, so a fold does it.)
@@ -94,10 +94,10 @@ forward
   -> Vector Int
   -> Vector Int
   -> (Maybe (Int, Int), Vector Int)
-forward c a1 a2 b1 b2 d k vf vb =
-  if k < 0 - d
-    then (Nothing, vf)
-    else let
+forward c a1 a2 b1 b2 d k vf vb
+  | k < 0 - d = (Nothing, vf)
+  | otherwise =
+    let
       n = a2 - a1
       m = b2 - b1
       delta = n - m
@@ -129,10 +129,10 @@ backward
   -> Vector Int
   -> Vector Int
   -> (Maybe (Int, Int), Vector Int)
-backward c a1 a2 b1 b2 d k vf vb =
-  if k < 0 - d
-    then (Nothing, vb)
-    else let
+backward c a1 a2 b1 b2 d k vf vb
+  | k < 0 - d = (Nothing, vb)
+  | otherwise =
+    let
       n = a2 - a1
       m = b2 - b1
       delta = n - m
@@ -166,10 +166,10 @@ rounds
   -> Vector Int
   -> Vector Int
   -> (Maybe (Int, Int), Vector Int, Vector Int)
-rounds c a1 a2 b1 b2 dMax d vf vb =
-  if d >= dMax
-    then (Nothing, vf, vb)
-    else case forward c a1 a2 b1 b2 d d vf vb of
+rounds c a1 a2 b1 b2 dMax d vf vb
+  | d >= dMax = (Nothing, vf, vb)
+  | otherwise =
+    case forward c a1 a2 b1 b2 d d vf vb of
       (Just found, vf2) -> (Just found, vf2, vb)
       (Nothing, vf2) ->
         case backward c a1 a2 b1 b2 d d vf2 vb of
@@ -200,17 +200,15 @@ conquer c a1 a2 b1 b2 st0 =
 
 @terminating
 middle : Ctx -> Int -> Int -> Int -> Int -> MState -> MState
-middle c c1 c2 d1 d2 st =
-  if c1 >= c2 and d1 >= d2
-    then st
-    else if d1 >= d2
-      then emit st (DiffOp.Delete c1 (c2 - c1) d1)
-      else if c1 >= c2
-        then emit st (DiffOp.Insert c1 d1 (d2 - d1))
-        else case snake c c1 c2 d1 d2 st of
-          (Just (x, y), st2) -> conquer c x c2 y d2 (conquer c c1 x d1 y st2)
-          (Nothing, st2) ->
-            emit (emit st2 (DiffOp.Delete c1 (c2 - c1) d1)) (DiffOp.Insert c1 d1 (d2 - d1))
+middle c c1 c2 d1 d2 st
+  | c1 >= c2 and d1 >= d2 = st
+  | d1 >= d2 = emit st (DiffOp.Delete c1 (c2 - c1) d1)
+  | c1 >= c2 = emit st (DiffOp.Insert c1 d1 (d2 - d1))
+  | otherwise =
+    case snake c c1 c2 d1 d2 st of
+      (Just (x, y), st2) -> conquer c x c2 y d2 (conquer c c1 x d1 y st2)
+      (Nothing, st2) ->
+        emit (emit st2 (DiffOp.Delete c1 (c2 - c1) d1)) (DiffOp.Insert c1 d1 (d2 - d1))
 
 -- The crate's `myers::diff`: the operations for `oa..ob` against `na..nb`.
 @pub(pkg)
@@ -228,10 +226,9 @@ myers same oa ob na nb =
 record Table = { cells : Vector Int, rows : Int, width : Int }
 
 at : Table -> Int -> Int -> Int
-at t i j =
-  if i > Table.rows t or j >= Table.width t
-    then 0
-    else V.getOr 0 (Table.cells t) (i * Table.width t + j)
+at t i j
+  | i > Table.rows t or j >= Table.width t = 0
+  | otherwise = V.getOr 0 (Table.cells t) (i * Table.width t + j)
 
 fillCell : (Int -> Int -> Bool) -> Int -> Int -> Table -> Table
 fillCell same i j t =
@@ -251,12 +248,15 @@ fillCell same i j t =
 
 @terminating
 fillRow : (Int -> Int -> Bool) -> Int -> Int -> Table -> Table
-fillRow same i j t = if j < 0 then t else fillRow same i (j - 1) (fillCell same i j t)
+fillRow same i j t
+  | j < 0 = t
+  | otherwise = fillRow same i (j - 1) (fillCell same i j t)
 
 @terminating
 fillRows : (Int -> Int -> Bool) -> Int -> Int -> Table -> Table
-fillRows same oldLen i t =
-  if i < 0 then t else fillRows same oldLen (i - 1) (fillRow same i (oldLen - 1) t)
+fillRows same oldLen i t
+  | i < 0 = t
+  | otherwise = fillRows same oldLen (i - 1) (fillRow same i (oldLen - 1) t)
 
 @terminating
 walk
@@ -270,9 +270,9 @@ walk
   -> Int
   -> Vector DiffOp
   -> (Int, Int, Vector DiffOp)
-walk same t base1 base2 oldLen newLen oi ni out =
-  if ni < newLen and oi < oldLen
-    then let
+walk same t base1 base2 oldLen newLen oi ni out
+  | ni < newLen and oi < oldLen =
+    let
       oo = base1 + oi
       no = base2 + ni
     in if same oo no
@@ -280,24 +280,23 @@ walk same t base1 base2 oldLen newLen oi ni out =
       else if at t ni (oi + 1) >= at t (ni + 1) oi
         then walk same t base1 base2 oldLen newLen (oi + 1) ni (V.pushBack out (DiffOp.Delete oo 1 no))
         else walk same t base1 base2 oldLen newLen oi (ni + 1) (V.pushBack out (DiffOp.Insert oo no 1))
-    else (oi, ni, out)
+  | otherwise = (oi, ni, out)
 
 -- The crate's `lcs::diff`, quirks and all: its table is built over the
 -- sequences from index 0, and read as if it were built from the common
 -- prefix on, which only agree when both start at 0 with no common prefix.
 @pub(pkg)
 lcs : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Vector DiffOp
-lcs same oa ob na nb =
-  if nb <= na
-    then V.singleton (DiffOp.Delete oa (ob - oa) na)
-    else if ob <= oa
-      then V.singleton (DiffOp.Insert oa na (nb - na))
-      else let
-        prefix = commonPrefixLen same oa ob na nb
-        suffix = commonSuffixLen same (oa + prefix) ob (na + prefix) nb
-      in if prefix == ob - oa and ob - oa == nb - na
-        then V.singleton (DiffOp.Equal 0 0 (ob - oa))
-        else lcsTable same oa na prefix suffix (nb - na - prefix - suffix) (ob - oa - prefix - suffix)
+lcs same oa ob na nb
+  | nb <= na = V.singleton (DiffOp.Delete oa (ob - oa) na)
+  | ob <= oa = V.singleton (DiffOp.Insert oa na (nb - na))
+  | otherwise =
+    let
+      prefix = commonPrefixLen same oa ob na nb
+      suffix = commonSuffixLen same (oa + prefix) ob (na + prefix) nb
+    in if prefix == ob - oa and ob - oa == nb - na
+      then V.singleton (DiffOp.Equal 0 0 (ob - oa))
+      else lcsTable same oa na prefix suffix (nb - na - prefix - suffix) (ob - oa - prefix - suffix)
 
 lcsTable : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> Int -> Int -> Vector DiffOp
 lcsTable same oa na prefix suffix newLen oldLen =
@@ -346,8 +345,9 @@ uniqueIndices key from to =
 
 @terminating
 skip : (Int -> Int -> Bool) -> Int -> Int -> Int -> Int -> (Int, Int)
-skip same ou nu a b =
-  if a < ou and b < nu and same a b then skip same ou nu (a + 1) (b + 1) else (a, b)
+skip same ou nu a b
+  | a < ou and b < nu and same a b = skip same ou nu (a + 1) (b + 1)
+  | otherwise = (a, b)
 
 pairsOf : DiffOp -> Vector (Int, Int)
 pairsOf op =
@@ -514,10 +514,10 @@ shiftedUp same ops pointer suffixLen equalLen =
 -- The crate's `shift_diff_ops_up`.
 @terminating
 shiftUp : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> (Vector DiffOp, Int)
-shiftUp same ops pointer =
-  if pointer < 1 or pointer >= V.len ops
-    then (ops, pointer)
-    else let
+shiftUp same ops pointer
+  | pointer < 1 or pointer >= V.len ops = (ops, pointer)
+  | otherwise =
+    let
       this = opAt ops pointer
       prev = opAt ops (pointer - 1)
     in case (opTag this, opTag prev) of
@@ -571,20 +571,18 @@ shiftedDown same ops pointer prefixLen =
 
 @terminating
 equalDown : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> Int -> (Vector DiffOp, Int)
-equalDown same ops pointer prefixLen =
-  if prefixLen > 0
-    then shiftedDown same ops pointer prefixLen
-    else if isEmptyOp (opAt ops (pointer + 1))
-      then shiftDown same (removeAt ops (pointer + 1)) pointer
-      else (ops, pointer)
+equalDown same ops pointer prefixLen
+  | prefixLen > 0 = shiftedDown same ops pointer prefixLen
+  | isEmptyOp (opAt ops (pointer + 1)) = shiftDown same (removeAt ops (pointer + 1)) pointer
+  | otherwise = (ops, pointer)
 
 -- The crate's `shift_diff_ops_down`.
 @terminating
 shiftDown : (Int -> Int -> Bool) -> Vector DiffOp -> Int -> (Vector DiffOp, Int)
-shiftDown same ops pointer =
-  if pointer + 1 >= V.len ops
-    then (ops, pointer)
-    else let
+shiftDown same ops pointer
+  | pointer + 1 >= V.len ops = (ops, pointer)
+  | otherwise =
+    let
       this = opAt ops pointer
       next = opAt ops (pointer + 1)
     in case (opTag this, opTag next) of
@@ -604,13 +602,12 @@ shiftDown same ops pointer =
 
 @terminating
 cleanupFrom : (Int -> Int -> Bool) -> DiffTag -> Vector DiffOp -> Int -> Vector DiffOp
-cleanupFrom same tag v pointer =
-  if pointer >= V.len v
-    then v
-    else if opTag (opAt v pointer) == tag
-      then case shiftUp same v pointer of
-        (v2, p2) -> case shiftDown same v2 p2 of (v3, p3) -> cleanupFrom same tag v3 (p3 + 1)
-      else cleanupFrom same tag v (pointer + 1)
+cleanupFrom same tag v pointer
+  | pointer >= V.len v = v
+  | opTag (opAt v pointer) == tag =
+    case shiftUp same v pointer of
+      (v2, p2) -> case shiftDown same v2 p2 of (v3, p3) -> cleanupFrom same tag v3 (p3 + 1)
+  | otherwise = cleanupFrom same tag v (pointer + 1)
 
 -- The crate's `Compact` hook: deletions, then insertions, slid as far up and
 -- down as the text allows, so that they line up with others.
@@ -692,7 +689,9 @@ getDiffRatio ops oldLen newLen =
     else toFloat32 2.0 * toFloat32 (toFloat matches) / toFloat32 (toFloat total)
 
 saturatingSub : Int -> Int -> Int
-saturatingSub a b = if a > b then a - b else 0
+saturatingSub a b
+  | a > b = a - b
+  | otherwise = 0
 
 groupStep
    : Int
@@ -742,7 +741,7 @@ closeGroups acc =
 -- hunks of a unified diff.
 @pub
 groupDiffOps : Vector DiffOp -> Int -> Vector (Vector DiffOp)
-groupDiffOps ops n =
-  if V.isEmpty ops
-    then V.empty
-    else closeGroups (V.foldl (groupStep n) (V.empty, V.empty) (trimLast n (trimFirst n ops)))
+groupDiffOps ops n
+  | V.isEmpty ops = V.empty
+  | otherwise =
+    closeGroups (V.foldl (groupStep n) (V.empty, V.empty) (trimLast n (trimFirst n ops)))

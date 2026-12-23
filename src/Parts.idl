@@ -13,8 +13,9 @@ use Diff.Text.*
 
 -- The runs of `source` the tokens `from` to `to` cover.
 remap : String -> Array Int -> Int -> Int -> String
-remap source starts from to =
-  if from >= to then "" else stringSlice source (arrayGetOr 0 starts from) (arrayGetOr 0 starts to)
+remap source starts from to
+  | from >= to = ""
+  | otherwise = stringSlice source (arrayGetOr 0 starts from) (arrayGetOr 0 starts to)
 
 startsOf : Array String -> Array Int
 startsOf tokens =
