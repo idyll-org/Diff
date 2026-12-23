@@ -21,8 +21,9 @@ use Diff.Parts.*
 
 @terminating
 numFrom : String -> Int -> Int -> Int -> Int -> Int
-numFrom src i n k acc =
-  if k >= n then acc else numFrom src i n (k + 1) (acc * 64 + (stringByteAt src (i + k) - 48))
+numFrom src i n k acc
+  | k >= n = acc
+  | otherwise = numFrom src i n (k + 1) (acc * 64 + (stringByteAt src (i + k) - 48))
 
 -- A base-64 number of `n` digits at `i`, and where the next field starts.
 num : String -> Int -> Int -> (Int, Int)
@@ -34,10 +35,9 @@ str src i = let len = fst (num src i 3) in (stringSlice src (i + 3) (i + 3 + len
 
 @terminating
 strsFrom : String -> Int -> Int -> Int -> Vector String -> (Vector String, Int)
-strsFrom src count k at acc =
-  if k >= count
-    then (acc, at)
-    else case str src at of (s, next) -> strsFrom src count (k + 1) next (V.pushBack acc s)
+strsFrom src count k at acc
+  | k >= count = (acc, at)
+  | otherwise = case str src at of (s, next) -> strsFrom src count (k + 1) next (V.pushBack acc s)
 
 -- A list of strings, and where it ends.
 strs : String -> Int -> (Vector String, Int)
@@ -45,10 +45,10 @@ strs src i = case num src i 3 of (count, at) -> strsFrom src count 0 at V.empty
 
 @terminating
 decimalFrom : String -> Int -> Int -> Int
-decimalFrom s i acc =
-  if i >= stringByteLength s
-    then acc
-    else let
+decimalFrom s i acc
+  | i >= stringByteLength s = acc
+  | otherwise =
+    let
       c = stringByteAt s i
     in if c >= 48 and c <= 57 then decimalFrom s (i + 1) (acc * 10 + c - 48) else acc
 
@@ -57,8 +57,10 @@ decimal : String -> Int
 decimal s = decimalFrom s 0 0
 
 algorithmAt : Int -> Algorithm
-algorithmAt k =
-  if k == 1 then Algorithm.Patience else if k == 2 then Algorithm.Lcs else Algorithm.Myers
+algorithmAt k
+  | k == 1 = Algorithm.Patience
+  | k == 2 = Algorithm.Lcs
+  | otherwise = Algorithm.Myers
 
 -- --- spelling results as the generator does -----------------------------------------------
 
@@ -87,7 +89,9 @@ indexText m =
     Nothing -> "_"
 
 boolText : Bool -> String
-boolText b = if b then "true" else "false"
+boolText b
+  | b = "true"
+  | otherwise = "false"
 
 ratioText : Float32 -> Int
 ratioText r = floor (toFloat64 r * 4294967296.0)
@@ -151,14 +155,12 @@ configOf alg nl =
   in withNewlineTerminated terminated (withAlgorithm (algorithmAt alg) textDiffConfig)
 
 tokenized : Int -> TextDiffConfig -> String -> String -> TextDiff
-tokenized kind config old new =
-  if kind == 0
-    then diffLines config old new
-    else if kind == 1
-      then diffWords config old new
-      else if kind == 2
-        then diffChars config old new
-        else if kind == 3 then diffUnicodeWords config old new else diffGraphemes config old new
+tokenized kind config old new
+  | kind == 0 = diffLines config old new
+  | kind == 1 = diffWords config old new
+  | kind == 2 = diffChars config old new
+  | kind == 3 = diffUnicodeWords config old new
+  | otherwise = diffGraphemes config old new
 
 valueText : (Bool, String) -> String
 valueText p = case p of (e, s) -> (if e then "*" else ".") ++ s
@@ -291,10 +293,10 @@ check
   -> Int
   -> Vector (String, (String, String))
   -> (Vector (String, (String, String)), Int)
-check src i count bad =
-  if i >= stringByteLength src
-    then (bad, count)
-    else case runCase src i of
+check src i count bad
+  | i >= stringByteLength src = (bad, count)
+  | otherwise =
+    case runCase src i of
       (input, want, got, next) ->
         check src next (count + 1) (if want == got
           then bad
