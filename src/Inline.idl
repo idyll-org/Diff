@@ -40,12 +40,11 @@ marked marker p = case p of (emph, s) -> if emph then marker ++ s ++ marker else
 @pub
 inlineChangeText : InlineChange -> String
 inlineChangeText c =
-  let
-    marker =
-      case InlineChange.inlineTag c of
-        ChangeTag.Delete -> "-"
-        ChangeTag.Insert -> "+"
-        ChangeTag.Equal -> ""
+  let marker =
+        case InlineChange.inlineTag c of
+          ChangeTag.Delete -> "-"
+          ChangeTag.Insert -> "+"
+          ChangeTag.Equal -> ""
   in S.concatAll (V.toList (V.map (marked marker) (InlineChange.values c))) ++ (if inlineMissingNewline c
     then "\n"
     else "")
@@ -115,15 +114,14 @@ pushValues
   -> String
   -> Vector (Vector (Bool, String))
 pushValues values idx emphasized s =
-  let
-    grown =
-      if V.len values > idx
-        then values
-        else V.append values (V.replicate (idx + 1 - V.len values) V.empty)
-    added =
-      if emphasized
-        then V.map (\seg -> (not (endsWithNewline seg), seg)) (tokenizeLinesAndNewlines s)
-        else V.singleton (False, s)
+  let grown =
+        if V.len values > idx
+          then values
+          else V.append values (V.replicate (idx + 1 - V.len values) V.empty)
+      added =
+        if emphasized
+          then V.map (\seg -> (not (endsWithNewline seg), seg)) (tokenizeLinesAndNewlines s)
+          else V.singleton (False, s)
   in V.set grown idx (V.append (V.getOr V.empty grown idx) added)
 
 addSlices
@@ -142,8 +140,7 @@ word seqs i = case arrayGetOr ("", 0, 0) seqs i of (w, _, _) -> w
 @pub
 inlineChangesWith : (String -> Vector String) -> TextDiff -> DiffOp -> Vector InlineChange
 inlineChangesWith tokenize d op =
-  let
-    fallback = V.map plain (changesOf op (TextDiff.old d) (TextDiff.new d))
+  let fallback = V.map plain (changesOf op (TextDiff.old d) (TextDiff.new d))
   in case asTagTuple op of
     (DiffTag.Replace, (oa, ob), (na, nb)) ->
       if upperSeqRatio (ob - oa) (nb - na) < minRatio
@@ -160,42 +157,41 @@ replaced
   -> Int
   -> Vector InlineChange
 replaced tokenize fallback oldSlices newSlices oa na =
-  let
-    oldSeqs = multiLookup tokenize oldSlices
-    newSeqs = multiLookup tokenize newSlices
-    ops =
-      captureWith
-        Algorithm.Patience
-        (\i j -> word oldSeqs i == word newSeqs j)
-        (word oldSeqs)
-        (word newSeqs)
-        0
-        (arrayLen oldSeqs)
-        0
-        (arrayLen newSeqs)
+  let oldSeqs = multiLookup tokenize oldSlices
+      newSeqs = multiLookup tokenize newSlices
+      ops =
+        captureWith
+          Algorithm.Patience
+          (\i j -> word oldSeqs i == word newSeqs j)
+          (word oldSeqs)
+          (word newSeqs)
+          0
+          (arrayLen oldSeqs)
+          0
+          (arrayLen newSeqs)
   in if getDiffRatio ops (arrayLen oldSeqs) (arrayLen newSeqs) < minRatio
     then fallback
-    else let
-      step =
-        \(acc : (Vector (Vector (Bool, String)), Vector (Vector (Bool, String)))) (o : DiffOp) ->
-          case acc of
-            (olds, news) ->
-              case o of
-                DiffOp.Equal oi ni l ->
-                  (addSlices olds (originalSlices oldSlices oldSeqs oi l) False, addSlices news (originalSlices newSlices newSeqs ni l) False)
-                DiffOp.Delete oi l _ ->
-                  (addSlices olds (originalSlices oldSlices oldSeqs oi l) True, news)
-                DiffOp.Insert _ ni l ->
-                  (olds, addSlices news (originalSlices newSlices newSeqs ni l) True)
-                DiffOp.Replace oi ol ni nl ->
-                  (addSlices olds (originalSlices oldSlices oldSeqs oi ol) True, addSlices news (originalSlices newSlices newSeqs ni nl) True)
-    in case V.foldl step (V.empty, V.empty) ops of
-      (olds, news) ->
-        V.append
-          (V.map (\k ->
-            inlineChange ChangeTag.Delete (Just (oa + k)) Nothing (V.getOr V.empty olds k)) (V.range 0 (V.len olds)))
-          (V.map (\k ->
-            inlineChange ChangeTag.Insert Nothing (Just (na + k)) (V.getOr V.empty news k)) (V.range 0 (V.len news)))
+    else let step =
+               \(acc : (Vector (Vector (Bool, String)), Vector (Vector (Bool, String)))) (o
+                  : DiffOp) ->
+                 case acc of
+                   (olds, news) ->
+                     case o of
+                       DiffOp.Equal oi ni l ->
+                         (addSlices olds (originalSlices oldSlices oldSeqs oi l) False, addSlices news (originalSlices newSlices newSeqs ni l) False)
+                       DiffOp.Delete oi l _ ->
+                         (addSlices olds (originalSlices oldSlices oldSeqs oi l) True, news)
+                       DiffOp.Insert _ ni l ->
+                         (olds, addSlices news (originalSlices newSlices newSeqs ni l) True)
+                       DiffOp.Replace oi ol ni nl ->
+                         (addSlices olds (originalSlices oldSlices oldSeqs oi ol) True, addSlices news (originalSlices newSlices newSeqs ni nl) True)
+         in case V.foldl step (V.empty, V.empty) ops of
+           (olds, news) ->
+             V.append
+               (V.map (\k ->
+                 inlineChange ChangeTag.Delete (Just (oa + k)) Nothing (V.getOr V.empty olds k)) (V.range 0 (V.len olds)))
+               (V.map (\k ->
+                 inlineChange ChangeTag.Insert Nothing (Just (na + k)) (V.getOr V.empty news k)) (V.range 0 (V.len news)))
 
 -- The inline changes of `op`, by Unicode word bounds, as the crate with its
 -- `unicode` feature finds them.

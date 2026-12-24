@@ -48,8 +48,7 @@ decimalFrom : String -> Int -> Int -> Int
 decimalFrom s i acc
   | i >= stringByteLength s = acc
   | otherwise =
-    let
-      c = stringByteAt s i
+    let c = stringByteAt s i
     in if c >= 48 and c <= 57 then decimalFrom s (i + 1) (acc * 10 + c - 48) else acc
 
 -- A non-negative decimal number, or 0.
@@ -128,30 +127,28 @@ sliceText p = case p of (t, xs) -> "slice ${tagChar t} ${digitsText xs}"
 -- Kind 0: sequences.
 sequenceCase : String -> Int -> (String, Vector String, Vector String, Int)
 sequenceCase src i =
-  let
-    alg = num src i 1
-    oldText = str src (snd alg)
-    newText = str src (snd oldText)
-    old = digitsOf (fst oldText)
-    new = digitsOf (fst newText)
-    oa = num src (snd newText) 2
-    ob = num src (snd oa) 2
-    na = num src (snd ob) 2
-    nb = num src (snd na) 2
-    n = num src (snd nb) 1
-    expected = strs src (snd n)
-    a = algorithmAt (fst alg)
-    ops = captureDiff a old (fst oa) (fst ob) new (fst na) (fst nb)
-    groups = V.map (\g -> "group: " ++ opsText g) (groupDiffOps ops (fst n))
-    whole = fst oa == 0 and fst ob == arrayLen old and fst na == 0 and fst nb == arrayLen new
-    slices = if whole then V.map sliceText (diffSliceParts a old new) else V.empty
-    got = V.append (V.append (V.map opText ops) groups) slices
+  let alg = num src i 1
+      oldText = str src (snd alg)
+      newText = str src (snd oldText)
+      old = digitsOf (fst oldText)
+      new = digitsOf (fst newText)
+      oa = num src (snd newText) 2
+      ob = num src (snd oa) 2
+      na = num src (snd ob) 2
+      nb = num src (snd na) 2
+      n = num src (snd nb) 1
+      expected = strs src (snd n)
+      a = algorithmAt (fst alg)
+      ops = captureDiff a old (fst oa) (fst ob) new (fst na) (fst nb)
+      groups = V.map (\g -> "group: " ++ opsText g) (groupDiffOps ops (fst n))
+      whole = fst oa == 0 and fst ob == arrayLen old and fst na == 0 and fst nb == arrayLen new
+      slices = if whole then V.map sliceText (diffSliceParts a old new) else V.empty
+      got = V.append (V.append (V.map opText ops) groups) slices
   in ("${fst oldText} ${fst newText}", fst expected, got, snd expected)
 
 configOf : Int -> Int -> TextDiffConfig
 configOf alg nl =
-  let
-    terminated = if nl == 1 then Just False else if nl == 2 then Just True else Nothing
+  let terminated = if nl == 1 then Just False else if nl == 2 then Just True else Nothing
   in withNewlineTerminated terminated (withAlgorithm (algorithmAt alg) textDiffConfig)
 
 tokenized : Int -> TextDiffConfig -> String -> String -> TextDiff
@@ -167,10 +164,9 @@ valueText p = case p of (e, s) -> (if e then "*" else ".") ++ s
 
 inlineLine : InlineChange -> String
 inlineLine c =
-  let
-    values = S.join "|" (V.toList (V.map valueText (InlineChange.values c)))
-    place =
-      "${tagChar (InlineChange.inlineTag c)} ${indexText (InlineChange.inlineOldIndex c)} ${indexText (InlineChange.inlineNewIndex c)}"
+  let values = S.join "|" (V.toList (V.map valueText (InlineChange.values c)))
+      place =
+        "${tagChar (InlineChange.inlineTag c)} ${indexText (InlineChange.inlineOldIndex c)} ${indexText (InlineChange.inlineNewIndex c)}"
   in "inline ${place} [${values}] ${inlineChangeText c}"
 
 inlineText : (TextDiff -> DiffOp -> Vector InlineChange) -> TextDiff -> Vector String
@@ -183,84 +179,80 @@ changeLine c =
 -- Kind 1: text diffs.
 textCase : String -> Int -> (String, Vector String, Vector String, Int)
 textCase src i =
-  let
-    kind = num src i 1
-    alg = num src (snd kind) 1
-    nl = num src (snd alg) 1
-    old = str src (snd nl)
-    new = str src (snd old)
-    expected = strs src (snd new)
-    want = fst expected
-    d = tokenized (fst kind) (configOf (fst alg) (fst nl)) (fst old) (fst new)
-    terminated = boolText (TextDiff.newlineTerminated d)
-    slices = "${arrayLen (TextDiff.old d)} ${arrayLen (TextDiff.new d)}"
-    head =
-      "ops ${opsText (TextDiff.ops d)} ratio ${ratioText (ratio d)} slices ${slices} nl ${terminated}"
-    changes = V.map changeLine (iterAllChanges d)
-    -- The context sizes were the generator's to pick: read them back.
-    n = decimal (S.drop (withDefault "" (firstWhere (S.startsWith "group ") want)) 6)
-    groups = V.map (\g -> "group ${n}: ${opsText g}") (groupedOps d n)
-    settings =
-      case firstWhere (S.startsWith "unified ") want of
-        Just line -> V.fromList (S.split " " (S.take line (withDefault 0 (S.indexOf "\n" line))))
-        Nothing -> V.empty
-    radius = decimal (V.getOr "0" settings 1)
-    hint = V.getOr "" settings 2 == "true"
-    header = V.getOr "" settings 3 == "true"
-    names = if header then Just ("a/old.txt", "b/new.txt") else Nothing
-    u = withHeader names (withMissingNewlineHint hint (withContextRadius radius (unifiedDiff d)))
-    unified = "unified ${radius} ${boolText hint} ${boolText header}\n${unifiedDiffText u}"
-    before = V.append (V.pushFront changes head) groups
-    got = V.append (V.pushBack before unified) (inlineText iterInlineChanges d)
+  let kind = num src i 1
+      alg = num src (snd kind) 1
+      nl = num src (snd alg) 1
+      old = str src (snd nl)
+      new = str src (snd old)
+      expected = strs src (snd new)
+      want = fst expected
+      d = tokenized (fst kind) (configOf (fst alg) (fst nl)) (fst old) (fst new)
+      terminated = boolText (TextDiff.newlineTerminated d)
+      slices = "${arrayLen (TextDiff.old d)} ${arrayLen (TextDiff.new d)}"
+      head =
+        "ops ${opsText (TextDiff.ops d)} ratio ${ratioText (ratio d)} slices ${slices} nl ${terminated}"
+      changes = V.map changeLine (iterAllChanges d)
+      -- The context sizes were the generator's to pick: read them back.
+      n = decimal (S.drop (withDefault "" (firstWhere (S.startsWith "group ") want)) 6)
+      groups = V.map (\g -> "group ${n}: ${opsText g}") (groupedOps d n)
+      settings =
+        case firstWhere (S.startsWith "unified ") want of
+          Just line -> V.fromList (S.split " " (S.take line (withDefault 0 (S.indexOf "\n" line))))
+          Nothing -> V.empty
+      radius = decimal (V.getOr "0" settings 1)
+      hint = V.getOr "" settings 2 == "true"
+      header = V.getOr "" settings 3 == "true"
+      names = if header then Just ("a/old.txt", "b/new.txt") else Nothing
+      u = withHeader names (withMissingNewlineHint hint (withContextRadius radius (unifiedDiff d)))
+      unified = "unified ${radius} ${boolText hint} ${boolText header}\n${unifiedDiffText u}"
+      before = V.append (V.pushFront changes head) groups
+      got = V.append (V.pushBack before unified) (inlineText iterInlineChanges d)
   in ("${fst old} => ${fst new}", want, got, snd expected)
 
 -- Kind 2: close matches.
 closeMatchCase : String -> Int -> (String, Vector String, Vector String, Int)
 closeMatchCase src i =
-  let
-    word = str src i
-    possibilities = strs src (snd word)
-    n = num src (snd possibilities) 1
-    cutoff = num src (snd n) 2
-    expected = strs src (snd cutoff)
-    c = toFloat32 (toFloat (fst cutoff) / 10.0)
-    got = getCloseMatches (fst word) (fst possibilities) (fst n) c
+  let word = str src i
+      possibilities = strs src (snd word)
+      n = num src (snd possibilities) 1
+      cutoff = num src (snd n) 2
+      expected = strs src (snd cutoff)
+      c = toFloat32 (toFloat (fst cutoff) / 10.0)
+      got = getCloseMatches (fst word) (fst possibilities) (fst n) c
   in (fst word, fst expected, got, snd expected)
 
 -- Kinds 3 and 4: the `utils` helpers.
 partsCase : String -> Int -> Int -> (String, Vector String, Vector String, Int)
 partsCase src kind i =
-  let
-    helper = num src i 1
-    alg = num src (snd helper) 1
-    old = str src (snd alg)
-    new = str src (snd old)
-    expected = strs src (snd new)
-    a = algorithmAt (fst alg)
-    h = fst helper
-    ps =
-      if kind == 3 and h == 0
-        then diffCharParts a (fst old) (fst new)
-        else if kind == 3 and h == 1
-          then diffWordParts a (fst old) (fst new)
-          else if kind == 3
-            then diffLineParts a (fst old) (fst new)
-            else if h == 0
-              then diffUnicodeWordParts a (fst old) (fst new)
-              else diffGraphemeParts a (fst old) (fst new)
+  let helper = num src i 1
+      alg = num src (snd helper) 1
+      old = str src (snd alg)
+      new = str src (snd old)
+      expected = strs src (snd new)
+      a = algorithmAt (fst alg)
+      h = fst helper
+      ps =
+        if kind == 3 and h == 0
+          then diffCharParts a (fst old) (fst new)
+          else if kind == 3 and h == 1
+            then diffWordParts a (fst old) (fst new)
+            else if kind == 3
+              then diffLineParts a (fst old) (fst new)
+              else if h == 0
+                then diffUnicodeWordParts a (fst old) (fst new)
+                else diffGraphemeParts a (fst old) (fst new)
   in ("${fst old} => ${fst new}", fst expected, partsText ps, snd expected)
 
 -- Kind 5: inline changes by plain words.
 plainCase : String -> Int -> (String, Vector String, Vector String, Int)
 plainCase src i =
-  let
-    kind = num src i 1
-    alg = num src (snd kind) 1
-    nl = num src (snd alg) 1
-    old = str src (snd nl)
-    new = str src (snd old)
-    expected = strs src (snd new)
-    d = tokenized (fst kind) (configOf (fst alg) (fst nl)) (fst old) (fst new)
+  let kind = num src i 1
+      alg = num src (snd kind) 1
+      nl = num src (snd alg) 1
+      old = str src (snd nl)
+      new = str src (snd old)
+      expected = strs src (snd new)
+      d = tokenized (fst kind) (configOf (fst alg) (fst nl)) (fst old) (fst new)
   in ("${fst old} => ${fst new}", fst expected, inlineText iterInlineChangesByWords d, snd expected)
 
 runCase : String -> Int -> (String, Vector String, Vector String, Int)
@@ -276,8 +268,7 @@ runCase src i
 -- The first line where `want` and `got` differ.
 firstDifference : Vector String -> Vector String -> (String, String)
 firstDifference want got =
-  let
-    n = if V.len want > V.len got then V.len want else V.len got
+  let n = if V.len want > V.len got then V.len want else V.len got
   in case firstWhere (\k -> V.get want k != V.get got k) (V.range 0 n) of
     Just k -> (V.getOr "<none>" want k, V.getOr "<none>" got k)
     Nothing -> ("", "")
@@ -305,8 +296,7 @@ resultsMatchTheCrate : () -> () ! Test
 resultsMatchTheCrate u =
   case check cases 0 0 V.empty of
     (bad, count) ->
-      let
-        a = assertEq (V.take bad 3) V.empty "cases where the port and similar differ"
+      let a = assertEq (V.take bad 3) V.empty "cases where the port and similar differ"
       in assertEq count 3706 "cases run"
 
 @test
@@ -314,26 +304,29 @@ plainWordsMatchTheCrate : () -> () ! Test
 plainWordsMatchTheCrate u =
   case check casesPlain 0 0 V.empty of
     (bad, count) ->
-      let
-        a = assertEq (V.take bad 3) V.empty "inline changes where the port and similar differ"
+      let a = assertEq (V.take bad 3) V.empty "inline changes where the port and similar differ"
       in assertEq count 518 "cases run"
 
 @test
 examples : () -> () ! Test
 examples u =
-  let
-    a =
-      assertEq (unifiedDiffText (unifiedDiff (fromLines "a\nb\nc\n" "a\nB\nc\n"))) "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n" "unified"
-    b =
-      assertEq
-        (captureDiffSlices Algorithm.Myers #[1; 2; 3] #[1; 3])
-        (V.fromList #[DiffOp.Equal 0 0 1, DiffOp.Delete 1 1 1, DiffOp.Equal 2 1 1])
-        "ops"
-    c =
-      assertEq
-        (getCloseMatches "appel" (V.fromList #["ape", "apple", "peach", "puppy"]) 3 (toFloat32 0.6))
-        (V.fromList #["apple", "ape"])
-        "close"
+  let a =
+        assertEq (unifiedDiffText (unifiedDiff (fromLines "a\nb\nc\n" "a\nB\nc\n"))) "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n" "unified"
+      b =
+        assertEq
+          (captureDiffSlices Algorithm.Myers #[1; 2; 3] #[1; 3])
+          (V.fromList #[DiffOp.Equal 0 0 1, DiffOp.Delete 1 1 1, DiffOp.Equal 2 1 1])
+          "ops"
+      c =
+        assertEq
+          (getCloseMatches "appel" (V.fromList #[
+            "ape",
+            "apple",
+            "peach",
+            "puppy"
+          ]) 3 (toFloat32 0.6))
+          (V.fromList #["apple", "ape"])
+          "close"
   in assertEq (partsText (diffWordParts Algorithm.Myers "one two" "one three")) (V.fromList #[
     "=one ",
     "-two",
