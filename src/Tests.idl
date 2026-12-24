@@ -73,7 +73,7 @@ opText op =
     DiffOp.Replace o ol n nl -> "R ${o} ${ol} ${n} ${nl}"
 
 opsText : Vector DiffOp -> String
-opsText ops = S.join ", " (V.toList (V.map opText ops))
+opsText ops = ops |> V.map opText |> V.toList |> S.join ", "
 
 tagChar : ChangeTag -> String
 tagChar t =
@@ -97,7 +97,7 @@ ratioText : Float32 -> Int
 ratioText r = floor (toFloat64 r * 4294967296.0)
 
 digitsText : Array Int -> String
-digitsText xs = S.fromChars (V.toList (V.map (\d -> charFromCode (48 + d)) (V.fromArray xs)))
+digitsText xs = xs |> V.fromArray |> V.map (\d -> charFromCode (48 + d)) |> V.toList |> S.fromChars
 
 partText : (ChangeTag, String) -> String
 partText p = case p of (t, s) -> tagChar t ++ s
@@ -120,7 +120,7 @@ firstWhere keep v =
 -- --- the cases ----------------------------------------------------------------------------
 
 digitsOf : String -> Array Int
-digitsOf s = V.toArray (V.map (\c -> charCode c - 48) (V.fromArray (stringToChars s)))
+digitsOf s = s |> stringToChars |> V.fromArray |> V.map (\c -> charCode c - 48) |> V.toArray
 
 sliceText : (ChangeTag, Array Int) -> String
 sliceText p = case p of (t, xs) -> "slice ${tagChar t} ${digitsText xs}"
@@ -168,7 +168,7 @@ valueText p = case p of (e, s) -> (if e then "*" else ".") ++ s
 inlineLine : InlineChange -> String
 inlineLine c =
   let
-    values = S.join "|" (V.toList (V.map valueText (InlineChange.values c)))
+    values = c |> InlineChange.values |> V.map valueText |> V.toList |> S.join "|"
     place =
       "${tagChar (InlineChange.inlineTag c)} ${indexText (InlineChange.inlineOldIndex c)} ${indexText (InlineChange.inlineNewIndex c)}"
   in "inline ${place} [${values}] ${inlineChangeText c}"
@@ -208,7 +208,12 @@ textCase src i =
     hint = V.getOr "" settings 2 == "true"
     header = V.getOr "" settings 3 == "true"
     names = if header then Just ("a/old.txt", "b/new.txt") else Nothing
-    u = withHeader names (withMissingNewlineHint hint (withContextRadius radius (unifiedDiff d)))
+    u =
+      d
+        |> unifiedDiff
+        |> withContextRadius radius
+        |> withMissingNewlineHint hint
+        |> withHeader names
     unified = "unified ${radius} ${boolText hint} ${boolText header}\n${unifiedDiffText u}"
     before = V.append (V.pushFront changes head) groups
     got = V.append (V.pushBack before unified) (inlineText iterInlineChanges d)

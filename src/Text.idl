@@ -121,7 +121,7 @@ tokenizeWords s = runsBy isWhitespace s
 -- Each character on its own.
 @pub
 tokenizeChars : String -> Vector String
-tokenizeChars s = V.map (\c -> S.fromChars #[c]) (V.fromArray (stringToChars s))
+tokenizeChars s = s |> stringToChars |> V.fromArray |> V.map (\c -> S.fromChars #[c])
 
 -- The pieces between UAX #29 word boundaries.
 @pub
