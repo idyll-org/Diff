@@ -90,12 +90,12 @@ hunks u =
     not (V.isEmpty ops)) (groupedOps (UnifiedDiff.diff u) (UnifiedDiff.contextRadius u))
 
 lineOf : Bool -> String -> Change String -> String
-lineOf terminated hint c =
-  let
+lineOf terminated hint c
+  | not terminated = body ++ "\n"
+  | endsWithNewline (Change.value c) = body
+  | otherwise = body ++ hint ++ "\n"
+  where
     body = tagSymbol (Change.tag c) ++ Change.value c
-  in if not terminated
-    then body ++ "\n"
-    else if endsWithNewline (Change.value c) then body else body ++ hint ++ "\n"
 
 -- One hunk as text.
 @pub

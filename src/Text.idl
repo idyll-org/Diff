@@ -21,10 +21,13 @@ use Diff.Algorithms (captureWith, getDiffRatio, groupDiffOps)
 -- --- tokenizers -------------------------------------------------------------------------
 
 utf8Len : Char -> Int
-utf8Len c =
-  let
+utf8Len c
+  | cp < 128 = 1
+  | cp < 2048 = 2
+  | cp < 65536 = 3
+  | otherwise = 4
+  where
     cp = charCode c
-  in if cp < 128 then 1 else if cp < 2048 then 2 else if cp < 65536 then 3 else 4
 
 -- Rust's `char::is_whitespace`.
 @pub(pkg)
@@ -73,16 +76,16 @@ runsFrom
   -> Int
   -> Vector String
   -> Vector String
-runsFrom kind s cs i start out =
-  let
-    n = arrayLen cs
-  in if i >= n
-    then (if start < n
+runsFrom kind s cs i start out
+  | i >= n =
+    if start < n
       then V.pushBack out (stringSlice s (offsetAt cs start) (stringByteLength s))
-      else out)
-    else if i > start and kind (charAt cs i) != kind (charAt cs start)
-      then runsFrom kind s cs (i + 1) i (V.pushBack out (stringSlice s (offsetAt cs start) (offsetAt cs i)))
-      else runsFrom kind s cs (i + 1) start out
+      else out
+  | i > start and kind (charAt cs i) != kind (charAt cs start) =
+    runsFrom kind s cs (i + 1) i (V.pushBack out (stringSlice s (offsetAt cs start) (offsetAt cs i)))
+  | otherwise = runsFrom kind s cs (i + 1) start out
+  where
+    n = arrayLen cs
 
 -- `s` cut into maximal runs of characters that `kind` puts in the same class.
 runsBy : (Char -> Bool) -> String -> Vector String
@@ -341,10 +344,12 @@ quickRatio counts seq =
 -- `f`'s value as the crate turns a ratio into a `u32`: times 2^32 in single
 -- precision, then cut to 32 bits.
 score : Float32 -> Int
-score f =
-  let
+score f
+  | n > 4294967295 = 4294967295
+  | n < 0 = 0
+  | otherwise = n
+  where
     n = floor (toFloat64 (f * toFloat32 4294967296.0))
-  in if n > 4294967295 then 4294967295 else if n < 0 then 0 else n
 
 scoreStep
    : Array String
