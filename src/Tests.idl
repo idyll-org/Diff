@@ -264,16 +264,14 @@ plainCase src i =
   in ("${fst old} => ${fst new}", fst expected, inlineText iterInlineChangesByWords d, snd expected)
 
 runCase : String -> Int -> (String, Vector String, Vector String, Int)
-runCase src i =
-  let
+runCase src i
+  | kind == 0 = sequenceCase src (i + 1)
+  | kind == 1 = textCase src (i + 1)
+  | kind == 2 = closeMatchCase src (i + 1)
+  | kind == 5 = plainCase src (i + 1)
+  | otherwise = partsCase src kind (i + 1)
+  where
     kind = fst (num src i 1)
-  in if kind == 0
-    then sequenceCase src (i + 1)
-    else if kind == 1
-      then textCase src (i + 1)
-      else if kind == 2
-        then closeMatchCase src (i + 1)
-        else if kind == 5 then plainCase src (i + 1) else partsCase src kind (i + 1)
 
 -- The first line where `want` and `got` differ.
 firstDifference : Vector String -> Vector String -> (String, String)
