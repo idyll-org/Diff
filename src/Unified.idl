@@ -123,4 +123,8 @@ unifiedDiffText u =
 @pub
 unifiedDiffOf : Algorithm -> String -> String -> Int -> Maybe (String, String) -> String
 unifiedDiffOf alg old new n names =
-  unifiedDiffText (withHeader names (withContextRadius n (unifiedDiff (diffLines (withAlgorithm alg textDiffConfig) old new))))
+  diffLines (withAlgorithm alg textDiffConfig) old new
+    |> unifiedDiff
+    |> withContextRadius n
+    |> withHeader names
+    |> unifiedDiffText
