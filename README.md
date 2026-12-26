@@ -32,7 +32,8 @@ for Unicode words and graphemes.
 ## Use
 
 ```idris
-use Diff (fromLines, unifiedDiff, unifiedDiffText, diffWordParts, Algorithm)
+use Std.Collections.Vector (Vector)
+use Diff (fromLines, unifiedDiff, unifiedDiffText, diffWordParts, Algorithm, ChangeTag)
 
 example : (String, Vector (ChangeTag, String))
 example =
@@ -40,7 +41,7 @@ example =
     -- "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
     diffWordParts Algorithm.Myers "one two" "one three"
     -- [(Equal, "one "), (Delete, "two"), (Insert, "three")]
-  )
+    )
 ```
 
 ### Sequences
