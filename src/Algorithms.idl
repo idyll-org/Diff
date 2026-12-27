@@ -112,7 +112,7 @@ forward c a1 a2 b1 b2 d k vf vb
             else x0
         vf2 = setV c vf k x
         back = k - delta
-    in if odd and abs back <= d - 1 and x + getV c vb (0 - back) >= n
+    in if odd and abs back < d and x + getV c vb (0 - back) >= n
       then (Just (x0 + a1, y0 + b1), vf2)
       else forward c a1 a2 b1 b2 d (k - 2) vf2 vb
 
