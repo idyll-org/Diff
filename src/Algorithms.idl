@@ -361,16 +361,16 @@ patience
 patience same oldKey newKey oa ob na nb =
   let oldUnique = V.toArray (uniqueIndices oldKey oa ob)
       newUnique = V.toArray (uniqueIndices newKey na nb)
-      uniqueSame = \i j -> oldKey (arrayGetOr 0 oldUnique i) == newKey (arrayGetOr 0 newUnique j)
-      matched = flatMap pairsOf (myers uniqueSame 0 (arrayLen oldUnique) 0 (arrayLen newUnique))
+      uniqueSame = \i j -> oldKey (A.getOr 0 oldUnique i) == newKey (A.getOr 0 newUnique j)
+      matched = flatMap pairsOf (myers uniqueSame 0 (A.length oldUnique) 0 (A.length newUnique))
       step =
         \(acc : (Int, Int, Vector DiffOp)) (pair : (Int, Int)) ->
           case acc of
             (oc, nc, out) ->
               case pair of
                 (i, j) ->
-                  let ou = arrayGetOr 0 oldUnique i
-                      nu = arrayGetOr 0 newUnique j
+                  let ou = A.getOr 0 oldUnique i
+                      nu = A.getOr 0 newUnique j
                   in case skip same ou nu oc nc of
                     (a, b) ->
                       let out2 =
@@ -642,7 +642,7 @@ captureDiffSlices
   -> Array a
   -> Array a
   -> Vector DiffOp
-captureDiffSlices alg old new = captureDiff alg old 0 (arrayLen old) new 0 (arrayLen new)
+captureDiffSlices alg old new = captureDiff alg old 0 (A.length old) new 0 (A.length new)
 
 -- --- after the diff ---------------------------------------------------------------------
 

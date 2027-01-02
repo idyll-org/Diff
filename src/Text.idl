@@ -5,6 +5,8 @@
 -- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
 -- COPYRIGHT.
 
+use Std.Char as C
+use Std.Collections.Array as Array
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Collections.HashMap as H
@@ -27,13 +29,13 @@ utf8Len c
   | cp < 65536 = 3
   | otherwise = 4
   where
-    cp = charCode c
+    cp = C.code c
 
 -- Rust's `char::is_whitespace`.
 @pub(pkg)
 isWhitespace : Char -> Bool
 isWhitespace c =
-  let cp = charCode c
+  let cp = C.code c
   in (cp >= 9 and cp <= 13)
        or cp == 32
        or cp == 133 -- U+0085
@@ -47,24 +49,24 @@ isWhitespace c =
        or cp == 12288 -- U+3000
 
 isNewline : Char -> Bool
-isNewline c = charCode c == 13 or charCode c == 10
+isNewline c = C.code c == 13 or C.code c == 10
 
 @terminating
 indexedFrom : Array Char -> Int -> Int -> Vector (Int, Char) -> Vector (Int, Char)
 indexedFrom cs i at acc
-  | i >= arrayLen cs = acc
+  | i >= Array.length cs = acc
   | otherwise =
-    let c = arrayGetOr ' ' cs i in indexedFrom cs (i + 1) (at + utf8Len c) (V.pushBack acc (at, c))
+    let c = Array.getOr ' ' cs i in indexedFrom cs (i + 1) (at + utf8Len c) (V.pushBack acc (at, c))
 
 -- The characters of `s` with their byte offsets.
 indexed : String -> Array (Int, Char)
-indexed s = V.toArray (indexedFrom (stringToChars s) 0 0 V.empty)
+indexed s = V.toArray (indexedFrom (S.toCharArray s) 0 0 V.empty)
 
 offsetAt : Array (Int, Char) -> Int -> Int
-offsetAt cs i = fst (arrayGetOr (0, ' ') cs i)
+offsetAt cs i = fst (Array.getOr (0, ' ') cs i)
 
 charAt : Array (Int, Char) -> Int -> Char
-charAt cs i = snd (arrayGetOr (0, ' ') cs i)
+charAt cs i = snd (Array.getOr (0, ' ') cs i)
 
 @terminating
 runsFrom
@@ -77,14 +79,12 @@ runsFrom
   -> Vector String
 runsFrom kind s cs i start out
   | i >= n =
-    if start < n
-      then V.pushBack out (stringSlice s (offsetAt cs start) (stringByteLength s))
-      else out
+    if start < n then V.pushBack out (S.slice s (offsetAt cs start) (S.byteLength s)) else out
   | i > start and kind (charAt cs i) != kind (charAt cs start) =
-    runsFrom kind s cs (i + 1) i (V.pushBack out (stringSlice s (offsetAt cs start) (offsetAt cs i)))
+    runsFrom kind s cs (i + 1) i (V.pushBack out (S.slice s (offsetAt cs start) (offsetAt cs i)))
   | otherwise = runsFrom kind s cs (i + 1) start out
   where
-    n = arrayLen cs
+    n = Array.length cs
 
 -- `s` cut into maximal runs of characters that `kind` puts in the same class.
 runsBy : (Char -> Bool) -> String -> Vector String
@@ -93,19 +93,18 @@ runsBy kind s = runsFrom kind s (indexed s) 0 0 V.empty
 @terminating
 linesFrom : String -> Int -> Int -> Int -> Vector String -> Vector String
 linesFrom s n i last out
-  | i >= n = if last < n then V.pushBack out (stringSlice s last n) else out
-  | stringByteAt s i == 13 =
-    if i + 1 < n and stringByteAt s (i + 1) == 10
-      then linesFrom s n (i + 2) (i + 2) (V.pushBack out (stringSlice s last (i + 2)))
-      else linesFrom s n (i + 1) (i + 1) (V.pushBack out (stringSlice s last (i + 1)))
-  | stringByteAt s i == 10 =
-    linesFrom s n (i + 1) (i + 1) (V.pushBack out (stringSlice s last (i + 1)))
+  | i >= n = if last < n then V.pushBack out (S.slice s last n) else out
+  | S.byteOrStop s i == 13 =
+    if i + 1 < n and S.byteOrStop s (i + 1) == 10
+      then linesFrom s n (i + 2) (i + 2) (V.pushBack out (S.slice s last (i + 2)))
+      else linesFrom s n (i + 1) (i + 1) (V.pushBack out (S.slice s last (i + 1)))
+  | S.byteOrStop s i == 10 = linesFrom s n (i + 1) (i + 1) (V.pushBack out (S.slice s last (i + 1)))
   | otherwise = linesFrom s n (i + 1) last out
 
 -- Lines, each with its line ending: `\n`, `\r\n` or a lone `\r`.
 @pub
 tokenizeLines : String -> Vector String
-tokenizeLines s = linesFrom s (stringByteLength s) 0 0 V.empty
+tokenizeLines s = linesFrom s (S.byteLength s) 0 0 V.empty
 
 -- Runs of line-ending characters, and runs of anything else.
 @pub
@@ -120,7 +119,7 @@ tokenizeWords s = runsBy isWhitespace s
 -- Each character on its own.
 @pub
 tokenizeChars : String -> Vector String
-tokenizeChars s = s |> stringToChars |> V.fromArray |> V.map (\c -> S.fromChars #[c])
+tokenizeChars s = s |> S.toCharArray |> V.fromArray |> V.map (\c -> S.fromChars #[c])
 
 -- The pieces between UAX #29 word boundaries.
 @pub
@@ -136,8 +135,7 @@ tokenizeGraphemes s = graphemes True s
 @pub
 endsWithNewline : String -> Bool
 endsWithNewline s =
-  let n = stringByteLength s
-  in n > 0 and (stringByteAt s (n - 1) == 10 or stringByteAt s (n - 1) == 13)
+  let n = S.byteLength s in n > 0 and (S.byteOrStop s (n - 1) == 10 or S.byteOrStop s (n - 1) == 13)
 
 -- --- text diffs -------------------------------------------------------------------------
 
@@ -206,13 +204,13 @@ diffTokens config old new newlineTerminated =
           ops =
             captureWith
               alg
-              (\i j -> arrayGetOr 0 oldIds i == arrayGetOr 0 newIds j)
-              (\i -> arrayGetOr 0 oldIds i)
-              (\j -> arrayGetOr 0 newIds j)
+              (\i j -> Array.getOr 0 oldIds i == Array.getOr 0 newIds j)
+              (\i -> Array.getOr 0 oldIds i)
+              (\j -> Array.getOr 0 newIds j)
               0
-              (arrayLen old)
+              (Array.length old)
               0
-              (arrayLen new)
+              (Array.length new)
           terminated =
             case TextDiffConfig.configNewlineTerminated config of
               Just b -> b
@@ -286,7 +284,8 @@ fromSlices old new = diffSlices textDiffConfig old new
 -- How alike the texts are, from 0 to 1.
 @pub
 ratio : TextDiff -> Float32
-ratio d = getDiffRatio (TextDiff.ops d) (arrayLen (TextDiff.old d)) (arrayLen (TextDiff.new d))
+ratio d =
+  getDiffRatio (TextDiff.ops d) (Array.length (TextDiff.old d)) (Array.length (TextDiff.new d))
 
 -- The tokens one operation covers, with their tags.
 @pub
@@ -329,7 +328,7 @@ quickStep counts acc word =
 -- not all of them.
 quickRatio : HashMap String Int -> Array String -> Float32
 quickRatio counts seq =
-  let n = H.size counts + arrayLen seq
+  let n = H.size counts + Array.length seq
   in if n == 0
     then toFloat32 1.0
     else case V.foldl (quickStep counts) (H.empty, 0) (V.fromArray seq) of
@@ -354,7 +353,7 @@ scoreStep
   -> Vector (Int, String)
 scoreStep seq1 counts cutoff acc possibility =
   let seq2 = V.toArray (tokenizeChars possibility)
-  in if upperSeqRatio (arrayLen seq1) (arrayLen seq2) < cutoff or quickRatio counts seq2 < cutoff
+  in if upperSeqRatio (Array.length seq1) (Array.length seq2) < cutoff or quickRatio counts seq2 < cutoff
     then acc
     else let r = ratio (fromSlices seq1 seq2)
          in if r >= cutoff then V.pushBack acc (score r, possibility) else acc

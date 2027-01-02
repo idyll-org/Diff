@@ -4,6 +4,7 @@
 -- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
 -- COPYRIGHT.
 
+use Std.Collections.Array as Array
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Tuple (snd)
@@ -130,7 +131,7 @@ numbered acc x = case acc of (i, out) -> (i + 1, V.pushBack out (i, x))
 -- compile this.)
 run : {a : Type} -> Array a -> Int -> Int -> Vector (Int, a)
 run xs from len =
-  snd (V.foldl numbered (from, V.empty) (V.fromArray (arraySlice xs from (from + len))))
+  snd (V.foldl numbered (from, V.empty) (V.fromArray (Array.slice xs from (from + len))))
 
 equalChanges : {a : Type} -> Array a -> Int -> Int -> Int -> Vector (Change a)
 equalChanges old o n l =
@@ -159,7 +160,7 @@ changesOf op old new =
     DiffOp.Replace o ol n nl -> V.append (deletedChanges old o ol) (insertedChanges new n nl)
 
 part : {a : Type} -> Array a -> Int -> Int -> Array a
-part xs from len = arraySlice xs from (from + len)
+part xs from len = Array.slice xs from (from + len)
 
 -- The runs of elements an operation stands for: the crate's `iter_slices`.
 @pub

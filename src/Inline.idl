@@ -5,6 +5,7 @@
 -- the Idyll port's authors. Licensed under Apache-2.0: see LICENSE and
 -- COPYRIGHT.
 
+use Std.Collections.Array as Array
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
@@ -62,21 +63,21 @@ plain ch =
 
 wordsOf : Int -> (Int, Vector (String, Int, Int)) -> String -> (Int, Vector (String, Int, Int))
 wordsOf si acc w =
-  case acc of (offset, out) -> (offset + stringByteLength w, V.pushBack out (w, si, offset))
+  case acc of (offset, out) -> (offset + S.byteLength w, V.pushBack out (w, si, offset))
 
 -- The words of several strings, each with which string it is from and where.
 multiLookup : (String -> Vector String) -> Array String -> Array (String, Int, Int)
 multiLookup tokenize strings =
   V.toArray
     (flatMap
-      (\si -> snd (V.foldl (wordsOf si) (0, V.empty) (tokenize (arrayGetOr "" strings si))))
-      (V.range 0 (arrayLen strings)))
+      (\si -> snd (V.foldl (wordsOf si) (0, V.empty) (tokenize (Array.getOr "" strings si))))
+      (V.range 0 (Array.length strings)))
 
 flushSlice : Array String -> Maybe (Int, Int, Int) -> Vector (Int, String) -> Vector (Int, String)
 flushSlice strings last out =
   case last of
     Just (si, start, l) ->
-      V.pushBack out (si, stringSlice (arrayGetOr "" strings si) start (start + l))
+      V.pushBack out (si, S.slice (Array.getOr "" strings si) start (start + l))
     Nothing -> out
 
 sliceStep
@@ -89,14 +90,14 @@ sliceStep
 sliceStep strings seqs idx acc k =
   case acc of
     (last, out) ->
-      case arrayGetOr ("", 0, 0) seqs (idx + k) of
+      case Array.getOr ("", 0, 0) seqs (idx + k) of
         (s, si, offset) ->
           case last of
             Just (lsi, start, l) ->
               if lsi == si
-                then (Just (si, start, l + stringByteLength s), out)
-                else (Just (si, offset, stringByteLength s), flushSlice strings last out)
-            Nothing -> (Just (si, offset, stringByteLength s), out)
+                then (Just (si, start, l + S.byteLength s), out)
+                else (Just (si, offset, S.byteLength s), flushSlice strings last out)
+            Nothing -> (Just (si, offset, S.byteLength s), out)
 
 -- The words from `idx` for `len`, joined into one piece per string they came
 -- from: the crate's `get_original_slices`.
@@ -134,7 +135,7 @@ addSlices values slices emphasized =
     case p of (si, s) -> pushValues vs si emphasized s) values slices
 
 word : Array (String, Int, Int) -> Int -> String
-word seqs i = case arrayGetOr ("", 0, 0) seqs i of (w, _, _) -> w
+word seqs i = case Array.getOr ("", 0, 0) seqs i of (w, _, _) -> w
 
 -- The inline changes of `op`, splitting lines into words with `tokenize`.
 @pub
@@ -145,7 +146,7 @@ inlineChangesWith tokenize d op =
     (DiffTag.Replace, (oa, ob), (na, nb)) ->
       if upperSeqRatio (ob - oa) (nb - na) < minRatio
         then fallback
-        else replaced tokenize fallback (arraySlice (TextDiff.old d) oa ob) (arraySlice (TextDiff.new d) na nb) oa na
+        else replaced tokenize fallback (Array.slice (TextDiff.old d) oa ob) (Array.slice (TextDiff.new d) na nb) oa na
     _ -> fallback
 
 replaced
@@ -166,10 +167,10 @@ replaced tokenize fallback oldSlices newSlices oa na =
           (word oldSeqs)
           (word newSeqs)
           0
-          (arrayLen oldSeqs)
+          (Array.length oldSeqs)
           0
-          (arrayLen newSeqs)
-  in if getDiffRatio ops (arrayLen oldSeqs) (arrayLen newSeqs) < minRatio
+          (Array.length newSeqs)
+  in if getDiffRatio ops (Array.length oldSeqs) (Array.length newSeqs) < minRatio
     then fallback
     else let step =
                \(acc : (Vector (Vector (Bool, String)), Vector (Vector (Bool, String)))) (o
