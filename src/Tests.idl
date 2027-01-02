@@ -2,6 +2,8 @@
 -- whose expected results came from calling similar itself, plus a few
 -- examples.
 
+use Std.Char as C
+use Std.Collections.Array as Array
 use Std.Test (assertEq)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
@@ -23,7 +25,7 @@ use Diff.Parts.*
 numFrom : String -> Int -> Int -> Int -> Int -> Int
 numFrom src i n k acc
   | k >= n = acc
-  | otherwise = numFrom src i n (k + 1) (acc * 64 + (stringByteAt src (i + k) - 48))
+  | otherwise = numFrom src i n (k + 1) (acc * 64 + (S.byteOrStop src (i + k) - 48))
 
 -- A base-64 number of `n` digits at `i`, and where the next field starts.
 num : String -> Int -> Int -> (Int, Int)
@@ -31,7 +33,7 @@ num src i n = (numFrom src i n 0 0, i + n)
 
 -- A string, its length first, and where the next field starts.
 str : String -> Int -> (String, Int)
-str src i = let len = fst (num src i 3) in (stringSlice src (i + 3) (i + 3 + len), i + 3 + len)
+str src i = let len = fst (num src i 3) in (S.slice src (i + 3) (i + 3 + len), i + 3 + len)
 
 @terminating
 strsFrom : String -> Int -> Int -> Int -> Vector String -> (Vector String, Int)
@@ -46,9 +48,9 @@ strs src i = case num src i 3 of (count, at) -> strsFrom src count 0 at V.empty
 @terminating
 decimalFrom : String -> Int -> Int -> Int
 decimalFrom s i acc
-  | i >= stringByteLength s = acc
+  | i >= S.byteLength s = acc
   | otherwise =
-    let c = stringByteAt s i
+    let c = S.byteOrStop s i
     in if c >= 48 and c <= 57 then decimalFrom s (i + 1) (acc * 10 + c - 48) else acc
 
 -- A non-negative decimal number, or 0.
@@ -96,7 +98,7 @@ ratioText : Float32 -> Int
 ratioText r = floor (toFloat64 r * 4294967296.0)
 
 digitsText : Array Int -> String
-digitsText xs = xs |> V.fromArray |> V.map (\d -> charFromCode (48 + d)) |> V.toList |> S.fromChars
+digitsText xs = xs |> V.fromArray |> V.map (\d -> C.fromCode (48 + d)) |> V.toList |> S.fromChars
 
 partText : (ChangeTag, String) -> String
 partText p = case p of (t, s) -> tagChar t ++ s
@@ -119,7 +121,7 @@ firstWhere keep v =
 -- --- the cases ----------------------------------------------------------------------------
 
 digitsOf : String -> Array Int
-digitsOf s = s |> stringToChars |> V.fromArray |> V.map (\c -> charCode c - 48) |> V.toArray
+digitsOf s = s |> S.toCharArray |> V.fromArray |> V.map (\c -> C.code c - 48) |> V.toArray
 
 sliceText : (ChangeTag, Array Int) -> String
 sliceText p = case p of (t, xs) -> "slice ${tagChar t} ${digitsText xs}"
@@ -141,7 +143,8 @@ sequenceCase src i =
       a = algorithmAt (fst alg)
       ops = captureDiff a old (fst oa) (fst ob) new (fst na) (fst nb)
       groups = V.map (\g -> "group: " ++ opsText g) (groupDiffOps ops (fst n))
-      whole = fst oa == 0 and fst ob == arrayLen old and fst na == 0 and fst nb == arrayLen new
+      whole =
+        fst oa == 0 and fst ob == Array.length old and fst na == 0 and fst nb == Array.length new
       slices = if whole then V.map sliceText (diffSliceParts a old new) else V.empty
       got = V.append (V.append (V.map opText ops) groups) slices
   in ("${fst oldText} ${fst newText}", fst expected, got, snd expected)
@@ -188,7 +191,7 @@ textCase src i =
       want = fst expected
       d = tokenized (fst kind) (configOf (fst alg) (fst nl)) (fst old) (fst new)
       terminated = boolText (TextDiff.newlineTerminated d)
-      slices = "${arrayLen (TextDiff.old d)} ${arrayLen (TextDiff.new d)}"
+      slices = "${Array.length (TextDiff.old d)} ${Array.length (TextDiff.new d)}"
       head =
         "ops ${opsText (TextDiff.ops d)} ratio ${ratioText (ratio d)} slices ${slices} nl ${terminated}"
       changes = V.map changeLine (iterAllChanges d)
@@ -288,7 +291,7 @@ check
   -> Vector (String, (String, String))
   -> (Vector (String, (String, String)), Int)
 check src i count bad
-  | i >= stringByteLength src = (bad, count)
+  | i >= S.byteLength src = (bad, count)
   | otherwise =
     case runCase src i of
       (input, want, got, next) ->
